@@ -1,0 +1,21 @@
+plugins {
+    id 'application'
+}
+
+group = 'market.eclipse'
+version = '0.1.0'
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+application {
+    mainClass = 'market.eclipse.auction.AuctionServerApplication'
+}
+
