@@ -1,0 +1,406 @@
+'use strict';
+
+const icons = {
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/>',
+  chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/>',
+  user: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  chevron: '<path d="m9 5 7 7-7 7"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  hammer: '<path d="m13 3 8 8-3 3-8-8 3-3ZM12 8l-8 8 3 3 8-8M13 21h9"/>',
+  home: '<path d="m3 10 9-7 9 7v11h-6v-7H9v7H3Z"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  headphones: '<path d="M4 14v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="12" width="4" height="9" rx="2"/><rect x="17" y="12" width="4" height="9" rx="2"/>',
+  shirt: '<path d="m8 3-6 4 3 5 3-2v11h8V10l3 2 3-5-6-4c-1 4-7 4-8 0Z"/>',
+  shoe: '<path d="M3 6h5l3 7 8 3c3 1 3 5 0 5H3V6ZM3 17h18M11 12l-3 2M15 14l-3 2"/>',
+  bag: '<rect x="4" y="7" width="16" height="15" rx="2"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/>',
+  chair: '<path d="M5 13V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8M3 11v6h18v-6M6 17v5M18 17v5M5 13h14"/>',
+  ball: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.5 5.5c7 1 12 6 13 13M18.5 5.5c-7 1-12 6-13 13"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/>',
+  camera: '<path d="m8 4-2 3H3v14h18V7h-3l-2-3Z"/><circle cx="12" cy="13" r="4"/>',
+  truck: '<path d="M2 5h12v13H2ZM14 10h4l4 4v4h-8"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  send: '<path d="m3 3 19 9-19 9 4-9-4-9ZM7 12h15"/>',
+};
+const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.grid}</svg>`;
+const money = value => new Intl.NumberFormat('ko-KR').format(value);
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const timeLabel = value => new Date(value).toLocaleTimeString('ko-KR', {hour:'2-digit',minute:'2-digit',hour12:false});
+const categories = [
+  ['전체','grid'],['디지털·가전','headphones'],['의류','shirt'],['신발','shoe'],
+  ['가방·잡화','bag'],['가구·리빙','chair'],['스포츠','ball'],['취미·컬렉션','star'],
+];
+const storageKey = 'eclipse-market-prototype-v1';
+const app = document.querySelector('#app');
+const dialog = document.querySelector('#modal');
+let selectedCategory = '전체';
+let searchQuery = '';
+let sortMode = 'recommended';
+let shownCount = 10;
+let listType = 'all';
+let profileTab = 'bids';
+let draftImage = '';
+let toastTimer;
+
+function seedState() {
+  const now = Date.now();
+  const items = [
+    {id:'a1',title:'소니 WH-1000XM5 무선 헤드폰',category:'디지털·가전',image:'headphones',price:185000,buyNow:260000,startPrice:100000,duration:3722,seller:'소리수집가',type:'auction',condition:'사용감 적음',count:12},
+    {id:'a2',title:'캐논 EOS 감성 디지털 카메라',category:'디지털·가전',image:'camera',price:320000,buyNow:450000,startPrice:200000,duration:8145,seller:'프레임서울',type:'auction',condition:'사용감 적음',count:8},
+    {id:'a3',title:'나이키 레드 러닝화 · 270',category:'신발',image:'sneakers',price:65000,buyNow:120000,startPrice:40000,duration:12208,seller:'런위드미',type:'auction',condition:'거의 새 상품',count:6},
+    {id:'a4',title:'미니멀 화이트 다이얼 손목시계',category:'가방·잡화',image:'watch',price:78000,buyNow:150000,startPrice:30000,duration:19834,seller:'오후의상점',type:'auction',condition:'거의 새 상품',count:9},
+    {id:'s1',title:'북유럽 디자인 라운지 체어',category:'가구·리빙',image:'chair',price:85000,seller:'리빙아카이브',type:'sale',condition:'사용감 적음'},
+    {id:'s2',title:'데일리 백팩 · 깔끔하게 사용했어요',category:'가방·잡화',image:'bag',price:45000,seller:'모노룸',type:'sale',condition:'사용감 적음'},
+    {id:'s3',title:'기계식 키보드 풀박스',category:'디지털·가전',image:'keyboard',price:72000,seller:'데스크메이트',type:'sale',condition:'거의 새 상품'},
+    {id:'s4',title:'스마트폰 공기계 · 정상 작동',category:'디지털·가전',image:'phone',price:180000,seller:'디지털옷장',type:'sale',condition:'사용감 있음'},
+    {id:'s5',title:'따뜻한 빛의 데스크 조명',category:'가구·리빙',image:'lamp',price:38000,seller:'작은취향',type:'sale',condition:'사용감 적음'},
+    {id:'s6',title:'블루투스 스피커 · 구성품 포함',category:'디지털·가전',image:'speaker',price:90000,seller:'사운드룸',type:'sale',condition:'사용감 적음'},
+  ];
+  return {
+    version:1,likes:[],chats:[],
+    products:items.map((item,index) => ({...item,image:`assets/${item.image}.jpg`,status:'open',createdAt:now-index*3600000,endsAt:item.duration?now+item.duration*1000:null,views:148+index*37,likes:8+index*3,increment:5000,antiSniping:true,description:'취향에 맞는 새 주인을 기다리고 있어요.\n사진과 같은 구성으로 보내드립니다. 사용 후에는 깨끗하게 보관했어요.\n\n상태와 구성품은 거래 전에 채팅으로 편하게 확인해 주세요.\n전국 택배 거래 가능합니다.',bids:item.type==='auction'?[
+      {name:'취향탐험가',amount:item.price,time:now-62000},
+      {name:'오후산책',amount:item.price-5000,time:now-240000},
+      {name:'수집하는사람',amount:item.price-10000,time:now-480000},
+    ]:[]})),
+  };
+}
+
+function readState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (saved?.version === 1 && Array.isArray(saved.products) && Array.isArray(saved.chats) && Array.isArray(saved.likes)) return saved;
+  } catch { /* A new demo starts when browser storage is unavailable. */ }
+  return seedState();
+}
+let state = readState();
+function save() {
+  try { localStorage.setItem(storageKey,JSON.stringify(state)); }
+  catch { toast('브라우저 저장 공간이 부족해 이번 변경은 새로고침 시 사라질 수 있어요.'); }
+}
+function toast(message) {
+  const element = document.querySelector('#toast');
+  element.textContent = message;
+  element.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => element.classList.remove('show'),3200);
+}
+function openModal(content) {
+  document.querySelector('#modal-content').innerHTML = `<div class="modal-body">${content}</div>`;
+  if (!dialog.open) dialog.showModal();
+}
+const modalHeading = title => `<div class="modal-heading"><h2>${title}</h2><button data-action="close" aria-label="닫기">${icon('close')}</button></div>`;
+function getProduct(id) { return state.products.find(product => product.id === id); }
+function remaining(product) {
+  const seconds = Math.max(0,Math.ceil((product.endsAt-Date.now())/1000));
+  if (product.status !== 'open' || seconds === 0) return '경매 종료';
+  const hours = Math.floor(seconds/3600);
+  return `${String(hours).padStart(2,'0')}:${String(Math.floor(seconds%3600/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
+}
+function route() { return location.hash.slice(2).split('/'); }
+function navigate(hash) {
+  if (location.hash === hash) render();
+  else location.hash = hash;
+}
+function categoryButtons() {
+  return categories.map(([name,symbol]) => `<button class="category ${selectedCategory===name?'selected':''}" data-action="category" data-category="${name}" aria-pressed="${selectedCategory===name}"><span class="category-icon">${icon(symbol)}</span>${name}</button>`).join('');
+}
+function card(product) {
+  const auction = product.type === 'auction';
+  const liked = state.likes.includes(product.id);
+  const label = product.status === 'open' ? (auction?'경매':'') : (product.status==='sold'?'거래 확정':'경매 종료');
+  return `<article class="card">
+    <a href="#/product/${product.id}" aria-label="${escapeHtml(product.title)} 상세 보기"><div class="card-photo">
+      <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}" loading="lazy">
+      ${label?`<span class="photo-tag ${auction?'auction':''}">${label}</span>`:''}
+      ${auction?`<div class="time-ribbon"><span>${icon('clock')} ${product.status==='open'?'마감까지':'종료된 경매'}</span><b data-timer="${product.id}">${remaining(product)}</b></div>`:''}
+    </div><div class="card-content"><h3 class="card-title">${escapeHtml(product.title)}</h3>
+    <div class="price">${auction?'<small>현재가</small>':''}${money(product.price)}<span class="unit">원</span></div>
+    <div class="card-meta"><span class="delivery">${auction?`${icon('hammer')} 입찰 ${product.count||product.bids.length}회`:`${icon('truck')} 택배 거래`}</span><span>${icon('heart')} ${product.likes+(liked?1:0)}</span></div></div></a>
+    <button class="like-button ${liked?'liked':''}" data-action="like" data-id="${product.id}" aria-label="${escapeHtml(product.title)} ${liked?'찜 해제':'찜하기'}" aria-pressed="${liked}">${icon('heart')}</button>
+  </article>`;
+}
+function emptyState(title,description,action='상품 둘러보기',href='#/') {
+  return `<div class="empty">${icon('search')}<h3>${title}</h3><p>${description}</p><a class="btn" href="${href}">${action} ${icon('arrow')}</a></div>`;
+}
+function hero() {
+  return `<section class="hero" aria-label="이클립스 마켓 소개"><div class="hero-copy"><div class="eyebrow">NEW WAY TO FIND YOUR FAVORITES</div><h1>좋아하는 물건을,<br><em>나만의 가격으로.</em></h1><p>취향을 발견하는 중고거래부터<br>설레는 실시간 경매까지, 이클립스 마켓.</p><a class="text-link" href="#/auction">지금 경매 둘러보기 ${icon('arrow')}</a></div><div class="hero-art"><span class="hero-stamp">지금, 새로운 취향을 발견하세요</span><a class="hero-product" href="#/product/a1"><img src="assets/headphones.jpg" alt="무선 헤드폰"><small>LIVE AUCTION</small><strong>${money(getProduct('a1').price)}<small style="display:inline;color:inherit"> 원</small></strong></a><a class="hero-product" href="#/product/a2"><img src="assets/camera.jpg" alt="카메라"><small>FOR YOUR NEXT CHAPTER</small><strong>취향을 이어가다</strong></a></div><span class="hero-counter">ECLIPSE MARKET &nbsp; / &nbsp; <b>01</b></span></section>`;
+}
+function filteredProducts(type) {
+  let products = state.products.filter(product => {
+    const matchType = type==='all' || product.type===type;
+    const matchCategory = selectedCategory==='전체' || product.category===selectedCategory;
+    const matchSearch = `${product.title} ${product.category} ${product.seller}`.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchType && matchCategory && matchSearch;
+  });
+  if (sortMode==='low') products.sort((a,b)=>a.price-b.price);
+  if (sortMode==='high') products.sort((a,b)=>b.price-a.price);
+  if (sortMode==='latest') products.sort((a,b)=>b.createdAt-a.createdAt);
+  if (sortMode==='ending') products.sort((a,b)=>(a.endsAt||Infinity)-(b.endsAt||Infinity));
+  return products;
+}
+function renderHome(page) {
+  const type = page==='auction'?'auction':page==='market'?'sale':page==='search'?listType:'all';
+  const isHome = !page && !searchQuery && selectedCategory==='전체';
+  const isLikes = page==='likes';
+  let products = isLikes?state.products.filter(product=>state.likes.includes(product.id)):filteredProducts(type);
+  const auctionItems = state.products.filter(p=>p.type==='auction'&&p.status==='open').sort((a,b)=>a.endsAt-b.endsAt).slice(0,4);
+  const title = isLikes?'찜한 상품':searchQuery?`‘${escapeHtml(searchQuery)}’ 검색 결과`:page==='auction'?'실시간 경매':page==='market'?'중고거래':'취향을 발견하는 오늘의 상품';
+  app.innerHTML = `${isHome?hero():`<div class="page-title"><h1>${title}</h1><p>${isLikes?'마음에 담아둔 물건을 다시 만나보세요.':page==='auction'?'지금의 입찰이, 새로운 취향의 시작.':page==='market'?'전국 어디서든, 좋은 물건과 새로운 만남.':'마음에 드는 상품을 찾아보세요.'}</p></div>`}
+    ${!isLikes?`<div class="categories" id="categories">${categoryButtons()}</div>`:''}
+    ${isHome && auctionItems.length?`<section class="section"><div class="section-heading"><div><h2>곧 마감되는 경매 <span class="label-live"><i class="live-dot"></i> LIVE</span></h2><p>망설이는 사이, 누군가의 취향이 될지도 몰라요.</p></div><a href="#/auction">전체 보기 ${icon('chevron')}</a></div><div class="grid auction-grid">${auctionItems.map(card).join('')}</div></section><hr class="divider">`:''}
+    <section class="section"><div class="section-heading"><div><h2>${isHome?title:isLikes?'나의 위시리스트':selectedCategory==='전체'?'지금 만나볼 수 있는 상품':selectedCategory}</h2>${isHome?'<p>지금 이클립스에서 찾은, 당신을 위한 발견.</p>':''}</div><span class="result-count">${products.length}개 상품</span></div>
+    ${!isLikes?`<div class="filter-row"><div class="browse-tabs">${[['all','전체'],['sale','일반 거래'],['auction','경매']].map(([value,label])=>`<button class="chip ${type===value?'active':''}" data-action="filter-type" data-type="${value}">${label}</button>`).join('')}</div><select aria-label="상품 정렬" id="sort">${[['recommended','추천순'],['latest','최신순'],['low','낮은 가격순'],['high','높은 가격순'],['ending','마감 임박순']].map(([value,label])=>`<option value="${value}" ${sortMode===value?'selected':''}>${label}</option>`).join('')}</select></div>`:''}
+    <div class="grid">${products.length?products.slice(0,shownCount).map(card).join(''):emptyState(isLikes?'아직 찜한 상품이 없어요':'조건에 맞는 상품이 없어요',isLikes?'상품의 하트를 눌러 마음에 드는 물건을 모아보세요.':'다른 검색어 또는 카테고리로 찾아보세요.')}</div>
+    ${products.length>shownCount?'<button class="btn load-more" data-action="more">상품 더 보기</button>':''}</section>
+    ${!isLikes?`<aside class="intro-banner"><div><h3>잠들어 있던 물건에, 새로운 시작을.</h3><p>정해진 가격으로 판매하거나, 경매로 새로운 가치를 발견하세요.</p></div><a href="#/sell">내 상품 판매하기 &nbsp; →</a></aside>`:''}`;
+}
+function bidsTable(product) {
+  if (!product.bids.length) return '<p class="helper">아직 입찰이 없어요. 첫 번째 입찰자가 되어보세요.</p>';
+  return `<table class="bid-table"><thead><tr><th>입찰자</th><th>입찰 금액</th><th>시간</th></tr></thead><tbody>${product.bids.slice(0,7).map(bid=>`<tr><td>${escapeHtml(bid.name)}${bid.name==='나'?' <span class="tag red">나</span>':''}</td><td>${money(bid.amount)}원</td><td>${timeLabel(bid.time)}</td></tr>`).join('')}</tbody></table>`;
+}
+function renderDetail(id) {
+  const product = getProduct(id);
+  if (!product) { app.innerHTML=emptyState('상품을 찾을 수 없어요','홈에서 다른 상품을 둘러보세요.'); return; }
+  const auction = product.type==='auction';
+  const closed = product.status!=='open';
+  const own = product.seller==='나';
+  const eligible = product.buyer==='나'||own;
+  const minimum = product.bids.length?product.price+product.increment:product.startPrice;
+  app.innerHTML = `<div class="breadcrumb"><a href="#/">홈</a><span>›</span><span>${product.category}</span><span>›</span><span>${auction?'실시간 경매':'중고거래'}</span></div>
+  <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 ${product.views} · 찜 ${product.likes}</span></div></div>
+  <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span></div><h1>${escapeHtml(product.title)}</h1>
+  <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div><span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span></div>
+  <div class="price-caption">${closed?(product.status==='sold'?'거래 확정 금액':'마지막 입찰가'):auction?'현재 최고 입찰가':'판매 가격'}</div><div class="detail-price">${money(product.price)}<small>원</small></div>
+  ${auction?`<div class="auction-clock"><span>${icon('clock')} ${closed?'경매가 종료되었어요':'경매 마감까지'}</span><b data-timer="${id}">${remaining(product)}</b></div>`:''}
+  <dl class="facts">${auction?`<dt>즉시구매가</dt><dd>${money(product.buyNow)}원</dd><dt>입찰 단위</dt><dd>${money(product.increment)}원 이상</dd>`:''}<dt>상품 상태</dt><dd>${product.condition}</dd><dt>배송 방법</dt><dd>전국 택배 · 배송비는 판매자와 협의</dd></dl>
+  ${closed?`<div class="success-box">${product.status==='sold'?`${eligible?'거래가 확정되었어요.':'다른 구매자와 거래가 확정되었어요.'}<br>${eligible?'전용 채팅방에서 배송과 거래 일정을 이야기하세요.':'다른 경매 상품을 둘러보세요.'}`:'입찰 없이 경매가 마감되었어요.'}</div>${product.status==='sold'&&eligible?`<button class="btn primary" data-action="chat" data-id="${id}">거래 채팅방으로 이동 ${icon('arrow')}</button>`:`<a class="btn" href="#/auction">다른 경매 둘러보기</a>`}`:
+  own?'<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>':
+  auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" max="${product.buyNow}" step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts"><button type="button" data-action="increment" data-amount="5000">+5,000원</button><button type="button" data-action="increment" data-amount="10000">+10,000원</button><button type="button" data-action="increment" data-amount="50000">+50,000원</button></div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button><button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
+  `<div class="action-row"><button class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
+  ${auction&&!closed?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
+  <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div><div class="panel"><h2>${auction?`입찰 내역 <span class="tag red">${product.count||product.bids.length}</span>`:'거래 안내'}</h2>${auction?bidsTable(product):'<p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p>'}</div></section>`;
+}
+function ensureChat(product) {
+  const existing = state.chats.find(chat=>chat.productId===product.id);
+  if (existing) return existing;
+  const auction = product.type==='auction';
+  const room = {id:`room-${product.id}`,productId:product.id,seller:product.seller,buyer:product.buyer||'나',view:'buyer',messages:[{sender:'system',text:auction?`${money(product.price)}원에 거래가 확정되었습니다. 판매자와 구매자의 전용 채팅방이 열렸어요.`:'상품에 관심이 생겼나요? 판매자에게 첫 인사를 건네보세요.',time:Date.now()}]};
+  state.chats.unshift(room);
+  save();
+  return room;
+}
+function renderChat(id) {
+  let room = state.chats.find(chat=>chat.id===id);
+  const mobileList = !id;
+  if (!room && !mobileList) room = state.chats[0];
+  const desktopRoom = room||state.chats[0];
+  const product = desktopRoom?getProduct(desktopRoom.productId):null;
+  app.classList.add('chat-page');
+  const view = desktopRoom?.view||'buyer';
+  app.innerHTML = `<section class="chat-shell ${room?'has-room':''}"><aside class="chat-sidebar"><h1>채팅</h1><p>취향이 이어지는 대화</p>${state.chats.length?state.chats.map(chat=>{
+    const item=getProduct(chat.productId);const last=chat.messages.at(-1);
+    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.seller==='나'?'구매자':chat.seller)}</b><p>${escapeHtml(last.text)}</p></div></a>`;
+  }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
+  <div class="chat-content">${desktopRoom?`<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a><span class="avatar">${escapeHtml((view==='buyer'?desktopRoom.seller:'구매자').slice(0,1))}</span><div><h2>${escapeHtml(view==='buyer'?desktopRoom.seller:'구매자')}</h2><small>${product.type==='auction'?'낙찰 거래 전용 대화방':'상품 문의'}</small></div></div>
+  <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${product.status==='sold'?'거래 확정':'판매 중'} ›</span></a>
+  <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''}"><p>${escapeHtml(message.text)}</p><time>${timeLabel(message.time)}</time></div>`).join('')}</div>
+  <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off"><button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>
+  <div class="demo-chat-note"><span>샘플 대화 · 현재 ${view==='buyer'?'구매자':'판매자'} 화면</span><button data-action="switch-chat" data-id="${desktopRoom.id}">${view==='buyer'?'판매자':'구매자'} 화면으로 체험</button></div>`:emptyState('새로운 거래의 시작','상품을 고르고 판매자와 이야기를 나눠보세요.')}</div></section>`;
+  const messages = document.querySelector('#messages');
+  if(messages) messages.scrollTop=messages.scrollHeight;
+}
+function renderSell() {
+  app.innerHTML = `<div class="sell-form"><div class="page-title"><h1>어떤 물건을 판매하시나요?</h1><p>좋은 물건에 새로운 주인을 찾아주세요.</p></div><form id="sell-form">
+  <section class="form-section"><h2>판매 방식</h2><div class="type-options"><label class="type-option"><input type="radio" name="type" value="sale" checked>일반 거래<small>정해진 가격으로 판매해요</small></label><label class="type-option"><input type="radio" name="type" value="auction">실시간 경매<small>입찰을 통해 새로운 가치를 발견해요</small></label></div></section>
+  <section class="form-section"><h2>상품 사진 <span class="helper">1장</span></h2><label class="upload-box" id="upload-preview">${icon('camera')}<span>사진 등록</span><input type="file" id="photo" accept="image/jpeg,image/png,image/webp" aria-label="상품 사진 업로드"></label><p class="helper">JPG, PNG, WEBP · 최대 5MB<br>사진 없이 등록하면 기본 상품 이미지가 표시돼요.</p></section>
+  <section class="form-section"><h2>상품 정보</h2><label class="field">상품명<input name="title" required maxlength="80" placeholder="브랜드, 상품명, 모델명을 적어주세요"></label><div class="form-grid"><label class="field">카테고리<select name="category" required><option value="">카테고리 선택</option>${categories.slice(1).map(([name])=>`<option>${name}</option>`).join('')}</select></label><label class="field">상품 상태<select name="condition"><option>거의 새 상품</option><option>사용감 적음</option><option>사용감 있음</option></select></label></div><label class="field">상품 설명<textarea name="description" required maxlength="2000" placeholder="사용 기간, 구성품, 상태 등 구매자에게 알려줄 내용을 적어주세요."></textarea></label></section>
+  <section class="form-section"><h2 id="price-title">판매 가격</h2><label class="field"><span id="price-label">가격 (원)</span><input type="number" name="price" required min="1000" max="100000000" step="1000" placeholder="예) 50000" inputmode="numeric"></label>
+  <div id="auction-fields" hidden><div class="form-grid"><label class="field">즉시구매가 (원)<input type="number" name="buyNow" min="1000" max="100000000" step="1000" placeholder="예) 150000"></label><label class="field">경매 진행 시간<select name="duration"><option value="86400">24시간</option><option value="259200">3일</option><option value="604800">7일</option><option value="60">1분 · 시안 체험용</option></select></label></div><p class="helper">최소 입찰 단위는 5,000원이에요. 마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.</p></div></section>
+  <p class="notice-inline">이 화면은 웹 시안이에요. 등록한 상품과 대화는 현재 브라우저에 저장됩니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
+}
+function renderMy() {
+  const own = state.products.filter(p=>p.seller==='나');
+  const bids = state.products.filter(p=>p.bids.some(b=>b.name==='나'));
+  const won = state.products.filter(p=>p.buyer==='나');
+  const lists = {bids,own,won};
+  app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>나의 취향과 거래를 한곳에서.</p></div><div class="my-head"><span class="avatar mine">나</span><div><h2>이클립스의 첫 번째 취향</h2><p>시안 체험 계정 · 등록 ${own.length}개 · 거래 확정 ${won.length}개</p></div><a class="btn primary" href="#/sell">${icon('plus')} 상품 판매하기</a></div><div class="browse-tabs">${[['bids',`참여한 경매 ${bids.length}`],['won',`낙찰·구매 ${won.length}`],['own',`판매 상품 ${own.length}`]].map(([key,label])=>`<button class="chip ${profileTab===key?'active':''}" data-action="profile-tab" data-tab="${key}">${label}</button>`).join('')}</div><section class="section"><div class="grid">${lists[profileTab].length?lists[profileTab].map(card).join(''):emptyState('아직 거래 내역이 없어요','마음에 드는 상품을 찾거나 첫 판매글을 등록해 보세요.')}</div></section>`;
+}
+function render() {
+  const [page,id] = route();
+  app.classList.remove('chat-page');
+  if (page==='product') renderDetail(id);
+  else if (page==='chat') renderChat(id);
+  else if (page==='sell') renderSell();
+  else if (page==='my') renderMy();
+  else renderHome(page);
+  const nav=page==='auction'?'auction':page==='market'?'sale':'all';
+  document.querySelectorAll('[data-nav]').forEach(link=>link.classList.toggle('active',link.dataset.nav===nav));
+  document.querySelectorAll('.mobile-nav a').forEach(link=>link.classList.toggle('active',link.hash===`#/${page||''}`));
+  document.querySelector('#chat-count').style.display=state.chats.length?'block':'none';
+}
+function finishAuction(product,buyer,price) {
+  if(product.status!=='open') return false;
+  product.status=buyer?'sold':'expired';
+  product.buyer=buyer||null;
+  product.price=price;
+  product.endsAt=Date.now();
+  if(buyer && (buyer==='나'||product.seller==='나')) ensureChat(product);
+  save();
+  return true;
+}
+function settleExpired() {
+  let changed=false;
+  state.products.forEach(product=>{
+    if(product.type==='auction'&&product.status==='open'&&product.endsAt<=Date.now()) {
+      const leader=product.bids[0];
+      finishAuction(product,leader?.name,product.price);
+      changed=true;
+      if(leader?.name==='나') toast('낙찰되었어요! 판매자와 거래 채팅방이 열렸습니다.');
+    }
+  });
+  return changed;
+}
+function placeBid(id,amount,name) {
+  const product=getProduct(id);
+  settleExpired();
+  if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');render();return;}
+  if(product.seller===name) {toast('내 상품에는 입찰할 수 없어요.');return;}
+  const minimum=product.bids.length?product.price+product.increment:product.startPrice;
+  if(!Number.isSafeInteger(amount)||amount<minimum) {toast(`${money(minimum)}원 이상 입력해 주세요.`);return;}
+  if(amount>=product.buyNow) {showBuyModal(id);return;}
+  product.price=amount;
+  product.bids.unshift({name,amount,time:Date.now()});
+  product.count=(product.count||product.bids.length-1)+1;
+  let extended=false;
+  if(product.antiSniping&&product.endsAt-Date.now()<=3000) {product.endsAt=Date.now()+10000;extended=true;}
+  save();render();
+  toast(extended?'입찰이 반영되고 마감 시간이 10초 연장되었어요.':name==='나'?'최고가 입찰에 성공했어요.':'다른 사용자의 입찰이 반영되었어요.');
+}
+function showBuyModal(id) {
+  const product=getProduct(id);
+  if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');return;}
+  openModal(`${modalHeading('이 가격으로 바로 만나볼까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 종료되고 판매자와 1:1 거래 채팅방이 열려요.</p><p class="note">샘플 거래 체험입니다. 실제 결제는 발생하지 않아요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정 체험</button></div>`);
+}
+function goChat(id) {
+  const product=getProduct(id);
+  if(!product) return;
+  if(product.type==='auction'&&(product.status!=='sold'||(product.buyer!=='나'&&product.seller!=='나'))) {toast('거래가 확정된 판매자와 구매자에게 채팅방이 열려요.');return;}
+  const room=ensureChat(product);
+  navigate(`#/chat/${room.id}`);
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-action]');
+  if(!button) return;
+  const {action,id}=button.dataset;
+  if(action==='close') dialog.close();
+  if(action==='like') {
+    state.likes=state.likes.includes(id)?state.likes.filter(value=>value!==id):[...state.likes,id];
+    save();render();toast(state.likes.includes(id)?'찜한 상품에 담았어요.':'찜한 상품에서 해제했어요.');
+  }
+  if(action==='category') {
+    selectedCategory=button.dataset.category;shownCount=10;dialog.close();
+    const page=route()[0];
+    if(!['','market','auction','search'].includes(page)) navigate('#/');else render();
+  }
+  if(action==='categories') openModal(`${modalHeading('어떤 취향을 찾고 있나요?')}<div class="category-dialog-grid">${categoryButtons()}</div>`);
+  if(action==='filter-type') {
+    listType=button.dataset.type;shownCount=10;
+    if(searchQuery) renderHome('search');else navigate(listType==='auction'?'#/auction':listType==='sale'?'#/market':'#/');
+  }
+  if(action==='more') {shownCount+=10;render();}
+  if(action==='profile-tab') {profileTab=button.dataset.tab;render();}
+  if(action==='increment') {
+    const input=document.querySelector('#bid-amount');
+    const product=getProduct(route()[1]);
+    input.value=Math.min(Number(input.value)+Number(button.dataset.amount),product.buyNow);
+  }
+  if(action==='buy') showBuyModal(id);
+  if(action==='confirm-buy') {
+    settleExpired();
+    const product=getProduct(id);
+    if(product.status!=='open') {dialog.close();render();toast('이미 종료된 경매예요.');return;}
+    if(product.seller==='나') {dialog.close();toast('내 상품은 구매할 수 없어요.');return;}
+    finishAuction(product,'나',product.buyNow);dialog.close();goChat(id);toast('거래가 확정되어 1:1 채팅방이 열렸어요.');
+  }
+  if(action==='chat') goChat(id);
+  if(action==='other-bid') {
+    const product=getProduct(id);const amount=product.price+product.increment;
+    if(amount>=product.buyNow) {toast('즉시구매가에 도달해 추가 가상 입찰을 할 수 없어요.');return;}
+    placeBid(id,amount,'취향탐험가');
+  }
+  if(action==='end-soon') {const product=getProduct(id);product.endsAt=Date.now()+10000;save();document.querySelectorAll(`[data-timer="${id}"]`).forEach(element=>element.textContent=remaining(product));toast('10초 후 경매가 마감돼요.');}
+  if(action==='switch-chat') {
+    const room=state.chats.find(chat=>chat.id===id);room.view=room.view==='buyer'?'seller':'buyer';save();render();
+  }
+  if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 판매자에게 채팅을 보내세요.</li><li>경매 상품은 입찰하거나 즉시구매할 수 있어요.</li><li>낙찰되면 전용 거래 채팅방이 열려요.</li></ol><p class="note">현재는 클릭 가능한 웹 시안이에요. 상품·입찰·채팅은 샘플이며, 데이터는 이 브라우저에 저장됩니다. 경매 상세의 ‘시안 체험 도구’에서 가상 입찰과 10초 마감을 실행할 수 있어요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
+});
+document.querySelector('#search-form').addEventListener('submit',event=>{
+  event.preventDefault();searchQuery=document.querySelector('#search').value.trim();selectedCategory='전체';shownCount=10;listType='all';navigate('#/search');
+});
+document.addEventListener('change',async event=>{
+  if(event.target.id==='sort') {sortMode=event.target.value;render();}
+  if(event.target.name==='type') {
+    const auction=event.target.value==='auction';
+    document.querySelector('#auction-fields').hidden=!auction;
+    document.querySelector('[name="buyNow"]').required=auction;
+    document.querySelector('#price-title').textContent=auction?'경매 설정':'판매 가격';
+    document.querySelector('#price-label').textContent=auction?'시작가 (원)':'가격 (원)';
+  }
+  if(event.target.id==='photo') {
+    const file=event.target.files[0];
+    if(!file) return;
+    if(file.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type)) {toast('5MB 이하의 JPG, PNG, WEBP 사진을 선택해 주세요.');return;}
+    try {
+      const bitmap=await createImageBitmap(file);
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(1,900/Math.max(bitmap.width,bitmap.height));
+      canvas.width=bitmap.width*scale;canvas.height=bitmap.height*scale;
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+      draftImage=canvas.toDataURL('image/jpeg',.8);
+      const label=document.querySelector('#upload-preview');
+      label.querySelector('img')?.remove();label.querySelector('svg')?.remove();label.querySelector('span')?.remove();
+      const image=document.createElement('img');image.src=draftImage;image.alt='등록할 상품 사진';label.prepend(image);
+    }catch{toast('사진을 읽을 수 없어요. 다른 파일을 선택해 주세요.');}
+  }
+});
+document.addEventListener('submit',event=>{
+  if(event.target.id==='bid-form') {event.preventDefault();placeBid(event.target.dataset.id,Number(document.querySelector('#bid-amount').value),'나');}
+  if(event.target.id==='chat-form') {
+    event.preventDefault();const input=event.target.elements.message;const text=input.value.trim();if(!text)return;
+    const room=state.chats.find(chat=>chat.id===event.target.dataset.id);
+    room.messages.push({sender:room.view,text,time:Date.now()});save();render();document.querySelector('[name="message"]').focus();
+  }
+  if(event.target.id==='sell-form') {
+    event.preventDefault();const data=new FormData(event.target);const price=Number(data.get('price'));const buyNow=Number(data.get('buyNow'));const auction=data.get('type')==='auction';
+    if(auction&&buyNow<=price) {toast('즉시구매가는 시작가보다 높게 설정해 주세요.');return;}
+    const product={id:`p${Date.now()}`,title:data.get('title').trim(),category:data.get('category'),condition:data.get('condition'),description:data.get('description').trim(),price,startPrice:price,buyNow:auction?buyNow:null,type:data.get('type'),image:draftImage||'assets/placeholder.svg',seller:'나',status:'open',createdAt:Date.now(),endsAt:auction?Date.now()+Number(data.get('duration'))*1000:null,bids:[],count:0,increment:5000,antiSniping:true,views:0,likes:0};
+    if(!product.title||!product.description) {toast('상품명과 설명을 입력해 주세요.');return;}
+    state.products.unshift(product);draftImage='';save();navigate(`#/product/${product.id}`);toast('내 상점에 상품이 등록되었어요.');
+  }
+});
+dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close();});
+window.addEventListener('hashchange',()=>{
+  const page=route()[0];
+  if(page!=='search') {searchQuery='';document.querySelector('#search').value='';}
+  if(['','market','auction'].includes(page)) {selectedCategory='전체';shownCount=10;}
+  dialog.close();render();window.scrollTo(0,0);
+});
+window.addEventListener('storage',event=>{if(event.key===storageKey){state=readState();render();}});
+document.querySelectorAll('[data-icon]').forEach(element=>element.innerHTML=icon(element.dataset.icon));
+document.querySelector('#search-icon').innerHTML=icon('search');
+settleExpired();render();
+setInterval(()=>{
+  if(settleExpired()) {
+    const page=route()[0];
+    if(page!=='sell'&&page!=='chat')render();
+  }
+  document.querySelectorAll('[data-timer]').forEach(element=>{
+    const product=getProduct(element.dataset.timer);if(product)element.textContent=remaining(product);
+  });
+},1000);
