@@ -1,8 +1,8 @@
-USE eclipse_market;
+-- Supabase Auth users must be created through Auth, not inserted here.
+-- After creating test accounts, insert profiles using their Auth UUID values.
+-- Never commit real user identifiers.
 
-INSERT INTO users (login_id, password_hash, nickname)
-VALUES
-  ('seller_demo', 'demo-not-for-production', '소리수집가'),
-  ('buyer_demo', 'demo-not-for-production', '취향탐험가')
-ON DUPLICATE KEY UPDATE nickname = VALUES(nickname);
+-- insert into public.profiles (id, nickname) values
+--   ('00000000-0000-0000-0000-000000000001', '소리수집가'),
+--   ('00000000-0000-0000-0000-000000000002', '취향탐험가');
 

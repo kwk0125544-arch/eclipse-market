@@ -8,9 +8,9 @@
     "start": "node src/server.js"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.76.1",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "mariadb": "^3.4.0",
     "ws": "^8.18.0"
   }
 }

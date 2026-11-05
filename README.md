@@ -11,7 +11,7 @@
 
     Browser <-- HTTP/WebSocket --> Node.js Web Server <-- TCP Socket --> Java Auction Server
                                     |                               |
-                                    +------------ MariaDB ----------+
+                                    +------ Supabase PostgreSQL -----+
 
 Java 경매 서버가 입찰 검증, 경매별 동시성 제어, 타이머와 낙찰 확정을 담당합니다. Node.js 웹 서버는 브라우저 요청과 세션을 관리하고 Java 서버의 TCP 이벤트를 WebSocket으로 전달합니다.
 
@@ -20,16 +20,18 @@ Java 경매 서버가 입찰 검증, 경매별 동시성 제어, 타이머와 �
 - frontend: 클릭 가능한 반응형 UI 시안
 - web-server: Express, WebSocket, Java TCP 클라이언트
 - auction-server: Java TCP 서버와 경매 엔진
-- database: MariaDB 스키마와 샘플 데이터
+- database: Supabase PostgreSQL 스키마, RLS 정책과 샘플 데이터 안내
 - docs: TCP 메시지 프로토콜과 프로젝트 문서
 
 ## 빠른 시작
 
-1. .env.example을 .env로 복사하고 비밀번호를 변경합니다.
-2. MariaDB를 실행합니다: docker compose up -d mariadb
-3. Java 17과 Gradle로 auction-server에서 gradle run을 실행합니다.
-4. web-server에서 npm install 후 npm run dev를 실행합니다.
-5. 브라우저에서 http://localhost:3000을 엽니다.
+1. Supabase 프로젝트를 만들고 `database/schema.sql`을 SQL Editor에서 실행합니다.
+2. `.env.example`을 `.env`로 복사하고 Supabase 연결 값을 로컬에서 입력합니다.
+3. Java 17과 Gradle로 `auction-server`에서 `gradle run`을 실행합니다.
+4. `web-server`에서 `npm install` 후 `npm run dev`를 실행합니다.
+5. 브라우저에서 `http://localhost:3000`을 엽니다.
+
+Supabase publishable key는 RLS와 함께 브라우저에서 사용할 수 있지만, secret/service-role key와 DB 비밀번호는 서버의 `.env`에만 보관합니다. 입찰 승인, 최고가 변경, 낙찰 확정은 Java 경매 서버만 수행합니다.
 
 현재 프론트엔드의 거래 데이터는 시안 체험을 위해 localStorage를 사용합니다. 다음 단계에서 상품 API, 로그인, 입찰 TCP 명령과 채팅 저장을 실제 서버에 연결합니다.
 
