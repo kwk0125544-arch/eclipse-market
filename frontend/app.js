@@ -708,6 +708,18 @@ window.addEventListener('hashchange',()=>{
   if (page === 'chat' && signedInUser) void loadRemoteChats();
 });
 window.addEventListener('storage',event=>{if(event.key===storageKey){state=readState();render();}});
+async function syncAccount() {
+  try {
+    const response = await fetch('/api/auth/me', { cache: 'no-store' });
+    if (!response.ok) return;
+    const { user } = await response.json();
+    if (user?.id !== signedInUser?.id) setAccount(user);
+  } catch { /* Keep the last visible state while offline. */ }
+}
+window.addEventListener('focus', () => { void syncAccount(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void syncAccount();
+});
 document.querySelectorAll('[data-icon]').forEach(element=>element.innerHTML=icon(element.dataset.icon));
 document.querySelector('#search-icon').innerHTML=icon('search');
 settleExpired();render();
