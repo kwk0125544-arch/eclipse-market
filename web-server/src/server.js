@@ -437,7 +437,7 @@ app.post('/api/auth/logout', (_request, response) => {
 });
 
 const server = createServer(app);
-const webSockets = new WebSocketServer({ server, path: '/ws' });
+const webSockets = new WebSocketServer({ server, path: '/api/ws' });
 const clients = new Set();
 
 webSockets.on('connection', (socket, request) => {

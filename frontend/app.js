@@ -540,7 +540,7 @@ function applyBidEvent(event) {
 const liveProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 let liveSocket;
 function connectLiveBids() {
-  liveSocket = new WebSocket(`${liveProtocol}//${location.host}/ws`);
+  liveSocket = new WebSocket(`${liveProtocol}//${location.host}/api/ws`);
   liveSocket.addEventListener('message', message => {
     try {
       const event = JSON.parse(message.data);
