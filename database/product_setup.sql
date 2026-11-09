@@ -17,6 +17,8 @@ with check (
   and status in ('SCHEDULED', 'OPEN')
 );
 
+drop function if exists public.create_listing(text, text, text, text, text, numeric, numeric, integer);
+
 create or replace function public.create_listing(
   p_sale_type text,
   p_title text,
@@ -25,7 +27,8 @@ create or replace function public.create_listing(
   p_condition_grade text,
   p_price numeric,
   p_buy_now_price numeric,
-  p_duration_seconds integer
+  p_duration_seconds integer,
+  p_image_path text
 )
 returns bigint
 language plpgsql
@@ -58,12 +61,16 @@ begin
     raise exception 'Invalid auction settings' using errcode = '22023';
   end if;
 
+  if p_image_path is not null and p_image_path not like auth.uid()::text || '/%' then
+    raise exception 'Invalid image path' using errcode = '22023';
+  end if;
+
   insert into public.products (
     seller_id, sale_type, title, description, category,
     condition_grade, price, image_path, status
   ) values (
     auth.uid(), p_sale_type, trim(p_title), trim(p_description), trim(p_category),
-    p_condition_grade, p_price, null, 'OPEN'
+    p_condition_grade, p_price, p_image_path, 'OPEN'
   ) returning id into listing_id;
 
   if p_sale_type = 'AUCTION' then
@@ -80,5 +87,5 @@ begin
 end;
 $$;
 
-revoke all on function public.create_listing(text, text, text, text, text, numeric, numeric, integer) from public;
-grant execute on function public.create_listing(text, text, text, text, text, numeric, numeric, integer) to authenticated;
+revoke all on function public.create_listing(text, text, text, text, text, numeric, numeric, integer, text) from public;
+grant execute on function public.create_listing(text, text, text, text, text, numeric, numeric, integer, text) to authenticated;

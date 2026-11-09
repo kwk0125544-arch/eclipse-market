@@ -47,6 +47,7 @@ let shownCount = 10;
 let listType = 'all';
 let profileTab = 'bids';
 let draftImage = '';
+let draftFile = null;
 let toastTimer;
 let signedInUser = null;
 
@@ -100,7 +101,7 @@ function fromApiProduct(row) {
     buyNow: auctionData?.buy_now_price == null ? null : Number(auctionData.buy_now_price),
     increment: Number(auctionData?.bid_increment ?? 5000),
     type: auction ? 'auction' : 'sale',
-    image: row.image_path || 'assets/placeholder.svg',
+    image: row.image_url || 'assets/placeholder.svg',
     sellerId: row.seller_id,
     seller: row.seller_id === signedInUser?.id ? '나' : (sellerProfile?.nickname || '이클립스 판매자'),
     status: String(auctionData?.status ?? row.status).toLowerCase(),
@@ -168,17 +169,17 @@ async function submitListing(form) {
   }
   const data = new FormData(form);
   const auction = data.get('type') === 'auction';
-  const payload = {
-    type: data.get('type'),
-    title: data.get('title').trim(),
-    category: data.get('category'),
-    condition: conditionCodes[data.get('condition')],
-    description: data.get('description').trim(),
-    price: Number(data.get('price')),
-    buyNow: auction ? Number(data.get('buyNow')) : null,
-    duration: auction ? Number(data.get('duration')) : 0
-  };
-  if (auction && payload.buyNow <= payload.price) {
+  const payload = new FormData();
+  payload.set('type', data.get('type'));
+  payload.set('title', data.get('title').trim());
+  payload.set('category', data.get('category'));
+  payload.set('condition', conditionCodes[data.get('condition')]);
+  payload.set('description', data.get('description').trim());
+  payload.set('price', data.get('price'));
+  payload.set('buyNow', auction ? data.get('buyNow') : '');
+  payload.set('duration', auction ? data.get('duration') : '0');
+  if (draftFile) payload.set('image', draftFile, draftFile.name);
+  if (auction && Number(payload.get('buyNow')) <= Number(payload.get('price'))) {
     toast('즉시구매가는 시작가보다 높게 설정해 주세요.');
     return;
   }
@@ -188,8 +189,7 @@ async function submitListing(form) {
   try {
     const response = await fetch('/api/products', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: payload
     });
     const result = await response.json();
     if (!response.ok) {
@@ -198,6 +198,7 @@ async function submitListing(form) {
       return;
     }
     draftImage = '';
+    draftFile = null;
     await loadRemoteProducts();
     navigate(`#/product/db-${result.id}`);
     toast('상품이 Supabase에 등록되었어요.');
@@ -366,7 +367,7 @@ function renderSell() {
   <section class="form-section"><h2>상품 정보</h2><label class="field">상품명<input name="title" required maxlength="80" placeholder="브랜드, 상품명, 모델명을 적어주세요"></label><div class="form-grid"><label class="field">카테고리<select name="category" required><option value="">카테고리 선택</option>${categories.slice(1).map(([name])=>`<option>${name}</option>`).join('')}</select></label><label class="field">상품 상태<select name="condition"><option>거의 새 상품</option><option>사용감 적음</option><option>사용감 있음</option></select></label></div><label class="field">상품 설명<textarea name="description" required maxlength="2000" placeholder="사용 기간, 구성품, 상태 등 구매자에게 알려줄 내용을 적어주세요."></textarea></label></section>
   <section class="form-section"><h2 id="price-title">판매 가격</h2><label class="field"><span id="price-label">가격 (원)</span><input type="number" name="price" required min="1000" max="100000000" step="1000" placeholder="예) 50000" inputmode="numeric"></label>
   <div id="auction-fields" hidden><div class="form-grid"><label class="field">즉시구매가 (원)<input type="number" name="buyNow" min="1000" max="100000000" step="1000" placeholder="예) 150000"></label><label class="field">경매 진행 시간<select name="duration"><option value="86400">24시간</option><option value="259200">3일</option><option value="604800">7일</option><option value="60">1분 · 시안 체험용</option></select></label></div><p class="helper">최소 입찰 단위는 5,000원이에요. 마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.</p></div></section>
-  <p class="notice-inline">등록한 상품은 계정에 연결되어 Supabase에 저장됩니다. 상품 사진은 다음 단계에서 Storage에 연결합니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
+  <p class="notice-inline">상품 정보와 사진은 계정에 연결되어 Supabase에 안전하게 저장됩니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
 }
 function renderMy() {
   const own = state.products.filter(p=>p.seller==='나');
@@ -514,7 +515,7 @@ document.addEventListener('change',async event=>{
   if(event.target.id==='photo') {
     const file=event.target.files[0];
     if(!file) return;
-    if(file.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type)) {toast('5MB 이하의 JPG, PNG, WEBP 사진을 선택해 주세요.');return;}
+    if(file.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type)) {draftFile=null;event.target.value='';toast('5MB 이하의 JPG, PNG, WEBP 사진을 선택해 주세요.');return;}
     try {
       const bitmap=await createImageBitmap(file);
       const canvas=document.createElement('canvas');
@@ -522,10 +523,11 @@ document.addEventListener('change',async event=>{
       canvas.width=bitmap.width*scale;canvas.height=bitmap.height*scale;
       canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
       draftImage=canvas.toDataURL('image/jpeg',.8);
+      draftFile=file;
       const label=document.querySelector('#upload-preview');
       label.querySelector('img')?.remove();label.querySelector('svg')?.remove();label.querySelector('span')?.remove();
       const image=document.createElement('img');image.src=draftImage;image.alt='등록할 상품 사진';label.prepend(image);
-    }catch{toast('사진을 읽을 수 없어요. 다른 파일을 선택해 주세요.');}
+    }catch{draftFile=null;event.target.value='';toast('사진을 읽을 수 없어요. 다른 파일을 선택해 주세요.');}
   }
 });
 document.addEventListener('submit',event=>{

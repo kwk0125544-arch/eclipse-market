@@ -1,9 +1,11 @@
 import { config } from 'dotenv';
 import express from 'express';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { createClient } from '@supabase/supabase-js';
+import multer from 'multer';
 import { WebSocket, WebSocketServer } from 'ws';
 
 config({ path: fileURLToPath(new URL('../../.env', import.meta.url)) });
@@ -22,6 +24,11 @@ const createUserClient = token => createClient(supabaseUrl, supabaseKey, {
   auth: { persistSession: false, autoRefreshToken: false }
 });
 const supabase = isSupabaseConfigured ? createPublicClient() : null;
+const productImagesBucket = 'product-images';
+const productImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 }
+}).single('image');
 
 const app = express();
 app.use(express.json());
@@ -55,6 +62,30 @@ function readAccessToken(request) {
   return request.headers.cookie?.match(/(?:^|;\s*)eclipse_access=([\w.-]+)/)?.[1] || null;
 }
 
+function receiveProductImage(request, response, next) {
+  productImageUpload(request, response, error => {
+    if (!error) return next();
+    const message = error.code === 'LIMIT_FILE_SIZE'
+      ? '사진은 5MB 이하만 업로드할 수 있습니다.'
+      : '사진 업로드 요청을 확인해 주세요.';
+    return response.status(400).json({ error: message });
+  });
+}
+
+function imageType(buffer) {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { extension: 'jpg', contentType: 'image/jpeg' };
+  }
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return { extension: 'png', contentType: 'image/png' };
+  }
+  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF'
+      && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    return { extension: 'webp', contentType: 'image/webp' };
+  }
+  return null;
+}
+
 app.get('/api/health', (_request, response) => {
   response.json({
     service: 'eclipse-market-web',
@@ -83,10 +114,16 @@ app.get('/api/products', async (_request, response) => {
     return response.status(500).json({ error: error.message });
   }
 
-  return response.json({ products: data });
+  const products = data.map(product => ({
+    ...product,
+    image_url: product.image_path
+      ? supabase.storage.from(productImagesBucket).getPublicUrl(product.image_path).data.publicUrl
+      : null
+  }));
+  return response.json({ products });
 });
 
-app.post('/api/products', async (request, response) => {
+app.post('/api/products', receiveProductImage, async (request, response) => {
   const token = readAccessToken(request);
   if (!token) return response.status(401).json({ error: '로그인이 필요합니다.' });
   if (!supabase) return response.status(503).json({ error: 'Supabase is not configured' });
@@ -107,6 +144,7 @@ app.post('/api/products', async (request, response) => {
   const buyNowPrice = type === 'AUCTION' ? Number(request.body?.buyNow) : null;
   const durationSeconds = type === 'AUCTION' ? Number(request.body?.duration) : 0;
   const allowedConditions = new Set(['LIKE_NEW', 'GOOD', 'USED']);
+  const detectedImage = request.file ? imageType(request.file.buffer) : null;
 
   if (title.length < 2 || title.length > 150 || !description || !category
       || !allowedConditions.has(condition) || !Number.isSafeInteger(price)
@@ -118,7 +156,28 @@ app.post('/api/products', async (request, response) => {
     return response.status(400).json({ error: '경매 가격과 진행 시간을 다시 확인해 주세요.' });
   }
 
-  const { data: productId, error } = await createUserClient(token).rpc('create_listing', {
+  if (request.file && !detectedImage) {
+    return response.status(400).json({ error: 'JPG, PNG, WEBP 사진만 업로드할 수 있습니다.' });
+  }
+
+  const userClient = createUserClient(token);
+  let imagePath = null;
+  if (request.file) {
+    imagePath = `${authData.user.id}/${randomUUID()}.${detectedImage.extension}`;
+    const { error: uploadError } = await userClient.storage
+      .from(productImagesBucket)
+      .upload(imagePath, request.file.buffer, {
+        contentType: detectedImage.contentType,
+        cacheControl: '3600',
+        upsert: false
+      });
+    if (uploadError) {
+      console.error('Product image upload failed:', uploadError.message);
+      return response.status(500).json({ error: '사진 업로드에 실패했습니다.' });
+    }
+  }
+
+  const { data: productId, error } = await userClient.rpc('create_listing', {
     p_sale_type: type,
     p_title: title,
     p_description: description,
@@ -126,9 +185,11 @@ app.post('/api/products', async (request, response) => {
     p_condition_grade: condition,
     p_price: price,
     p_buy_now_price: buyNowPrice,
-    p_duration_seconds: durationSeconds
+    p_duration_seconds: durationSeconds,
+    p_image_path: imagePath
   });
   if (error) {
+    if (imagePath) await userClient.storage.from(productImagesBucket).remove([imagePath]);
     console.error('Create listing failed:', error.code);
     return response.status(500).json({ error: '상품 등록에 실패했습니다.' });
   }
