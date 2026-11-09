@@ -27,13 +27,13 @@ Java 경매 서버가 입찰 검증, 경매별 동시성 제어, 타이머와 �
 
 1. Supabase 프로젝트를 만들고 `database/schema.sql`을 SQL Editor에서 실행합니다.
 2. `.env.example`을 `.env`로 복사하고 Supabase 연결 값을 로컬에서 입력합니다.
-3. Java 17과 Gradle로 `auction-server`에서 `gradle run`을 실행합니다.
+3. Java 17 이상으로 `auction-server`에서 Windows는 `gradlew.bat run`, macOS/Linux는 `./gradlew run`을 실행합니다.
 4. `web-server`에서 `npm install` 후 `npm run dev`를 실행합니다.
 5. 브라우저에서 `http://localhost:3000`을 엽니다.
 
 Supabase publishable key는 RLS와 함께 브라우저에서 사용할 수 있지만, secret/service-role key와 DB 비밀번호는 서버의 `.env`에만 보관합니다. 입찰 승인, 최고가 변경, 낙찰 확정은 Java 경매 서버만 수행합니다.
 
-현재 프론트엔드의 거래 데이터는 시안 체험을 위해 localStorage를 사용합니다. 다음 단계에서 상품 API, 로그인, 입찰 TCP 명령과 채팅 저장을 실제 서버에 연결합니다.
+회원, 상품과 상품 사진은 Supabase에 저장됩니다. Java TCP 서버의 입찰 엔진은 현재 메모리 단계이며 웹 화면의 입찰과 연결되지 않았습니다. 실제 거래 전에 DB 영속화, 인증된 웹 API, 타이머 종료 처리와 채팅을 연결해야 합니다.
 
 ## 개발 원칙
 
