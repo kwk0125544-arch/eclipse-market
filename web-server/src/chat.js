@@ -39,7 +39,7 @@ export async function openRoom(productId, buyerId) {
         [roomId, sellerId, buyerId]);
     }
     await client.query('commit');
-    return roomId;
+    return { roomId, sellerId };
   } catch (error) {
     await client.query('rollback');
     throw error;

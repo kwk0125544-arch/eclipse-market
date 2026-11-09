@@ -522,6 +522,7 @@ function connectLiveBids() {
     try {
       const event = JSON.parse(message.data);
       if (event.type === 'BID_ACCEPTED') applyBidEvent(event);
+      if (event.type === 'CHAT_ROOM_CREATED') void loadRemoteChats();
       if (event.type === 'CHAT_MESSAGE') {
         const room = state.chats.find(chat => chat.id === `server-room-${event.message.room_id}`);
         if (room) {

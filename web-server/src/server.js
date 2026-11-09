@@ -278,7 +278,10 @@ app.post('/api/chat/rooms', async (request, response) => {
   const productId = Number(request.body?.productId);
   if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
   try {
-    const roomId = await openRoom(productId, user.id);
+    const { roomId, sellerId } = await openRoom(productId, user.id);
+    const event = JSON.stringify({ type: 'CHAT_ROOM_CREATED', roomId });
+    for (const client of clients) if (client.readyState === WebSocket.OPEN
+      && client.userId === sellerId) client.send(event);
     return response.status(201).json({ roomId });
   } catch (error) {
     console.error('Open chat room:', error.message);
