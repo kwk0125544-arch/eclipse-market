@@ -7,6 +7,7 @@ import net from 'node:net';
 import { createClient } from '@supabase/supabase-js';
 import multer from 'multer';
 import { WebSocket, WebSocketServer } from 'ws';
+import { openRoom, listRooms, roomMessages, sendMessage } from './chat.js';
 
 config({ path: fileURLToPath(new URL('../../.env', import.meta.url)) });
 
@@ -60,6 +61,20 @@ function account(user) {
 
 function readAccessToken(request) {
   return request.headers.cookie?.match(/(?:^|;\s*)eclipse_access=([\w.-]+)/)?.[1] || null;
+}
+
+async function signedInUser(request, response) {
+  const token = readAccessToken(request);
+  if (!token || !supabase) {
+    response.status(401).json({ error: '로그인이 필요합니다.' });
+    return null;
+  }
+  const { data, error } = await createPublicClient().auth.getUser(token);
+  if (error || !data.user) {
+    response.status(401).json({ error: '다시 로그인해 주세요.' });
+    return null;
+  }
+  return data.user;
 }
 
 function receiveProductImage(request, response, next) {
@@ -257,6 +272,68 @@ app.post('/api/auctions/:id/bids', async (request, response) => {
   return response.status(201).json({ bid: result });
 });
 
+app.post('/api/chat/rooms', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const productId = Number(request.body?.productId);
+  if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
+  try {
+    const roomId = await openRoom(productId, user.id);
+    return response.status(201).json({ roomId });
+  } catch (error) {
+    console.error('Open chat room:', error.message);
+    return response.status(409).json({ error: error.message.startsWith('Chat database')
+      ? '채팅 DB 연결 설정이 필요합니다.' : error.message });
+  }
+});
+
+app.get('/api/chat/rooms', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  try {
+    const rooms = await listRooms(user.id);
+    return response.json({ rooms: rooms.map(room => ({ ...room, image_url: room.image_path
+      ? supabase.storage.from(productImagesBucket).getPublicUrl(room.image_path).data.publicUrl : null })) });
+  } catch (error) {
+    console.error('List chat rooms:', error.message);
+    return response.status(503).json({ error: '채팅방을 불러올 수 없습니다.' });
+  }
+});
+
+app.get('/api/chat/rooms/:id/messages', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const roomId = Number(request.params.id);
+  if (!Number.isSafeInteger(roomId) || roomId <= 0) return response.sendStatus(400);
+  try {
+    const messages = await roomMessages(roomId, user.id);
+    return messages ? response.json({ messages }) : response.sendStatus(403);
+  } catch (error) {
+    console.error('Read chat messages:', error.message);
+    return response.status(503).json({ error: '메시지를 불러올 수 없습니다.' });
+  }
+});
+
+app.post('/api/chat/rooms/:id/messages', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const roomId = Number(request.params.id);
+  const content = String(request.body?.content || '').trim();
+  if (!Number.isSafeInteger(roomId) || roomId <= 0 || !content || content.length > 2000)
+    return response.sendStatus(400);
+  try {
+    const result = await sendMessage(roomId, user.id, content);
+    if (!result) return response.sendStatus(403);
+    const event = JSON.stringify({ type: 'CHAT_MESSAGE', message: result.message });
+    for (const client of clients) if (client.readyState === WebSocket.OPEN
+      && result.memberIds.includes(client.userId)) client.send(event);
+    return response.status(201).json({ message: result.message });
+  } catch (error) {
+    console.error('Send chat message:', error.message);
+    return response.status(503).json({ error: '메시지를 저장할 수 없습니다.' });
+  }
+});
+
 app.post('/api/auth/signup', async (request, response) => {
   if (!supabase) {
     return response.status(503).json({ error: 'Supabase is not configured' });
@@ -337,10 +414,14 @@ const server = createServer(app);
 const webSockets = new WebSocketServer({ server, path: '/ws' });
 const clients = new Set();
 
-webSockets.on('connection', socket => {
+webSockets.on('connection', (socket, request) => {
   clients.add(socket);
   socket.send(JSON.stringify({ type: 'CONNECTED', service: 'eclipse-market-web' }));
   socket.on('close', () => clients.delete(socket));
+  const token = readAccessToken(request);
+  if (token && supabase) createPublicClient().auth.getUser(token).then(({ data }) => {
+    if (socket.readyState === WebSocket.OPEN) socket.userId = data.user?.id;
+  }).catch(() => {});
 });
 
 let buffer = '';
