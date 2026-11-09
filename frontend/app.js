@@ -45,11 +45,12 @@ let searchQuery = '';
 let sortMode = 'recommended';
 let shownCount = 10;
 let listType = 'all';
-let profileTab = 'bids';
+let profileTab = 'own';
 let draftImage = '';
 let draftFile = null;
 let toastTimer;
 let signedInUser = null;
+let myActivity = { bidProductIds: [], wonProductIds: [] };
 
 function seedState() {
   const now = Date.now();
@@ -164,12 +165,27 @@ function setAccount(user) {
   button.dataset.action = user ? 'auth-account' : 'auth-login';
   void loadRemoteProducts().catch(() => {});
   if (changedUser) {
+    myActivity = { bidProductIds: [], wonProductIds: [] };
     state.chats = state.chats.filter(chat => !chat.remote);
     save();
     if (route()[0] === 'chat') render();
   }
-  if (user) void loadRemoteChats();
+  if (user) {
+    void loadRemoteChats();
+    void loadMyActivity(user.id);
+  }
   if (liveSocket) { liveSocket.close(); liveSocket = null; }
+}
+
+async function loadMyActivity(userId) {
+  try {
+    const response = await fetch('/api/me/activity');
+    if (!response.ok) return;
+    const result = await response.json();
+    if (signedInUser?.id !== userId) return;
+    myActivity = result;
+    if (route()[0] === 'my') render();
+  } catch { /* The shop still shows the user's current listings. */ }
 }
 
 async function loadRemoteChats() {
@@ -334,6 +350,7 @@ function hero() {
 }
 function filteredProducts(type) {
   let products = state.products.filter(product => {
+    if (signedInUser && !product.remote) return false;
     const matchType = type==='all' || product.type===type;
     const matchCategory = selectedCategory==='전체' || product.category===selectedCategory;
     const matchSearch = `${product.title} ${product.category} ${product.seller}`.toLowerCase().includes(searchQuery.toLowerCase());
@@ -349,8 +366,8 @@ function renderHome(page) {
   const type = page==='auction'?'auction':page==='market'?'sale':page==='search'?listType:'all';
   const isHome = !page && !searchQuery && selectedCategory==='전체';
   const isLikes = page==='likes';
-  let products = isLikes?state.products.filter(product=>state.likes.includes(product.id)):filteredProducts(type);
-  const auctionItems = state.products.filter(p=>p.type==='auction'&&p.status==='open').sort((a,b)=>a.endsAt-b.endsAt).slice(0,4);
+  let products = isLikes?state.products.filter(product=>state.likes.includes(product.id) && (!signedInUser || product.remote)):filteredProducts(type);
+  const auctionItems = state.products.filter(p=>p.type==='auction'&&p.status==='open'&&(!signedInUser || p.remote)).sort((a,b)=>a.endsAt-b.endsAt).slice(0,4);
   const title = isLikes?'찜한 상품':searchQuery?`‘${escapeHtml(searchQuery)}’ 검색 결과`:page==='auction'?'실시간 경매':page==='market'?'중고거래':'취향을 발견하는 오늘의 상품';
   app.innerHTML = `${isHome?hero():`<div class="page-title"><h1>${title}</h1><p>${isLikes?'마음에 담아둔 물건을 다시 만나보세요.':page==='auction'?'지금의 입찰이, 새로운 취향의 시작.':page==='market'?'전국 어디서든, 좋은 물건과 새로운 만남.':'마음에 드는 상품을 찾아보세요.'}</p></div>`}
     ${!isLikes?`<div class="categories" id="categories">${categoryButtons()}</div>`:''}
@@ -398,16 +415,17 @@ function ensureChat(product) {
   return room;
 }
 function renderChat(id) {
-  let room = state.chats.find(chat=>chat.id===id);
+  const chats = signedInUser ? state.chats.filter(chat => chat.remote) : state.chats.filter(chat => !chat.remote);
+  let room = chats.find(chat=>chat.id===id);
   const mobileList = !id;
-  const desktopRoom = room || (mobileList ? state.chats[0] : null);
+  const desktopRoom = room || (mobileList ? chats[0] : null);
   const product = desktopRoom ? (getProduct(desktopRoom.productId) || {
     id: desktopRoom.productId, type: desktopRoom.roomType === 'PRIVATE_TRADE' ? 'auction' : 'sale',
     image: desktopRoom.image, title: desktopRoom.title, price: desktopRoom.price, status: 'open'
   }) : null;
   app.classList.add('chat-page');
   const view = desktopRoom?.view||'buyer';
-  app.innerHTML = `<section class="chat-shell ${room?'has-room':''}"><aside class="chat-sidebar"><h1>채팅</h1><p>취향이 이어지는 대화</p>${state.chats.length?state.chats.map(chat=>{
+  app.innerHTML = `<section class="chat-shell ${room?'has-room':''}"><aside class="chat-sidebar"><h1>채팅</h1><p>취향이 이어지는 대화</p>${chats.length?chats.map(chat=>{
     const item=getProduct(chat.productId);const last=chat.messages.at(-1);
     return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.remote ? chat.otherName : chat.seller==='나'?'구매자':chat.seller)}</b><p>${escapeHtml(last?.text || chat.lastMessage || '대화를 시작해 보세요.')}</p></div></a>`;
   }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
@@ -429,11 +447,16 @@ function renderSell() {
   <p class="notice-inline">상품 정보와 사진은 계정에 연결되어 Supabase에 안전하게 저장됩니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
 }
 function renderMy() {
-  const own = state.products.filter(p=>p.seller==='나');
-  const bids = state.products.filter(p=>p.bids.some(b=>b.name==='나'));
-  const won = state.products.filter(p=>p.buyer==='나');
+  if (!signedInUser) {
+    app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>내 상품과 거래 내역을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
+    return;
+  }
+  const own = state.products.filter(p => p.remote && p.sellerId === signedInUser.id);
+  const bids = state.products.filter(p => p.remote && myActivity.bidProductIds.includes(Number(p.databaseId)));
+  const won = state.products.filter(p => p.remote && myActivity.wonProductIds.includes(Number(p.databaseId)));
   const lists = {bids,own,won};
-  app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>나의 취향과 거래를 한곳에서.</p></div><div class="my-head"><span class="avatar mine">나</span><div><h2>이클립스의 첫 번째 취향</h2><p>시안 체험 계정 · 등록 ${own.length}개 · 거래 확정 ${won.length}개</p></div><a class="btn primary" href="#/sell">${icon('plus')} 상품 판매하기</a></div><div class="browse-tabs">${[['bids',`참여한 경매 ${bids.length}`],['won',`낙찰·구매 ${won.length}`],['own',`판매 상품 ${own.length}`]].map(([key,label])=>`<button class="chip ${profileTab===key?'active':''}" data-action="profile-tab" data-tab="${key}">${label}</button>`).join('')}</div><section class="section"><div class="grid">${lists[profileTab].length?lists[profileTab].map(card).join(''):emptyState('아직 거래 내역이 없어요','마음에 드는 상품을 찾거나 첫 판매글을 등록해 보세요.')}</div></section>`;
+  const nickname = signedInUser.nickname || signedInUser.email?.split('@')[0] || '사용자';
+  app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>나의 상품과 거래 내역</p></div><div class="my-head"><span class="avatar mine">${escapeHtml(nickname.slice(0,1))}</span><div><h2>${escapeHtml(nickname)}님의 상점</h2><p>등록 ${own.length}개 · 참여 경매 ${myActivity.bidProductIds.length}개 · 낙찰 ${myActivity.wonProductIds.length}개</p></div><a class="btn primary" href="#/sell">${icon('plus')} 상품 판매하기</a></div><div class="browse-tabs">${[['bids',`참여한 경매 ${myActivity.bidProductIds.length}`],['won',`낙찰·구매 ${myActivity.wonProductIds.length}`],['own',`판매 상품 ${own.length}`]].map(([key,label])=>`<button class="chip ${profileTab===key?'active':''}" data-action="profile-tab" data-tab="${key}">${label}</button>`).join('')}</div><section class="section"><div class="grid">${lists[profileTab].length?lists[profileTab].map(card).join(''):emptyState('아직 거래 내역이 없어요','이 계정의 상품과 거래 내역이 여기에 표시돼요.')}</div></section>`;
 }
 function render() {
   const [page,id] = route();
@@ -446,7 +469,7 @@ function render() {
   const nav=page==='auction'?'auction':page==='market'?'sale':'all';
   document.querySelectorAll('[data-nav]').forEach(link=>link.classList.toggle('active',link.dataset.nav===nav));
   document.querySelectorAll('.mobile-nav a').forEach(link=>link.classList.toggle('active',link.hash===`#/${page||''}`));
-  document.querySelector('#chat-count').style.display=state.chats.length?'block':'none';
+  document.querySelector('#chat-count').style.display=state.chats.some(chat => signedInUser ? chat.remote : !chat.remote)?'block':'none';
 }
 function finishAuction(product,buyer,price) {
   if(product.status!=='open') return false;
@@ -544,6 +567,7 @@ function showBuyModal(id) {
 async function goChat(id) {
   const product=getProduct(id);
   if(!product) return;
+  if (signedInUser && !product.remote) { toast('샘플 상품이에요. 실제 상품에서 채팅을 시작해 주세요.'); return; }
   if (product.remote) {
     if (!signedInUser) { showAuthForm('login', '채팅하려면 먼저 로그인해 주세요.'); return; }
     if (product.type === 'auction') { toast('경매 거래 채팅은 낙찰 후 열려요.'); return; }
@@ -625,7 +649,7 @@ document.addEventListener('click',event=>{
   if(action==='switch-chat') {
     const room=state.chats.find(chat=>chat.id===id);room.view=room.view==='buyer'?'seller':'buyer';save();render();
   }
-  if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 판매자에게 채팅을 보내세요.</li><li>경매 상품은 입찰하거나 즉시구매할 수 있어요.</li><li>낙찰되면 전용 거래 채팅방이 열려요.</li></ol><p class="note">현재는 클릭 가능한 웹 시안이에요. 상품·입찰·채팅은 샘플이며, 데이터는 이 브라우저에 저장됩니다. 경매 상세의 ‘시안 체험 도구’에서 가상 입찰과 10초 마감을 실행할 수 있어요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
+  if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 판매자에게 채팅을 보내세요.</li><li>경매 상품은 입찰할 수 있어요.</li></ol><p class="note">로그인하면 실제 등록된 상품과 계정별 내 상점이 표시돼요. 일반 상품의 1:1 채팅과 경매 입찰은 서버에 저장됩니다. 로그아웃 상태의 일부 상품은 화면 체험용 샘플입니다. 경매 자동 낙찰과 전용 거래 채팅은 준비 중입니다.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
 });
 document.querySelector('#search-form').addEventListener('submit',event=>{
   event.preventDefault();searchQuery=document.querySelector('#search').value.trim();selectedCategory='전체';shownCount=10;listType='all';navigate('#/search');

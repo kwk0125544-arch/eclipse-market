@@ -160,6 +160,23 @@ app.get('/api/products', async (_request, response) => {
   return response.json({ products });
 });
 
+app.get('/api/me/activity', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const client = createUserClient(readAccessToken(request));
+  const [bidResult, tradeResult] = await Promise.all([
+    client.from('bids').select('auction_id').eq('bidder_id', user.id),
+    client.from('transactions').select('product_id').eq('buyer_id', user.id)
+  ]);
+  if (bidResult.error || tradeResult.error) {
+    return response.status(503).json({ error: '거래 내역을 불러올 수 없습니다.' });
+  }
+  return response.json({
+    bidProductIds: [...new Set(bidResult.data.map(row => Number(row.auction_id)))],
+    wonProductIds: [...new Set(tradeResult.data.map(row => Number(row.product_id)))]
+  });
+});
+
 app.post('/api/products', receiveProductImage, async (request, response) => {
   const token = readAccessToken(request);
   if (!token) return response.status(401).json({ error: '로그인이 필요합니다.' });
