@@ -13,6 +13,7 @@ public final class AuctionServerApplication {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Map<Long, Auction> AUCTIONS = new ConcurrentHashMap<>();
     private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding();
+    private static final JdbcChat PERSISTENT_CHAT = new JdbcChat();
 
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(System.getenv().getOrDefault("AUCTION_SERVER_PORT", "9100"));
@@ -46,6 +47,13 @@ public final class AuctionServerApplication {
                         case "BID_PLACE" -> bid(command, requestId);
                         case "BID_PLACE_DB" -> PERSISTENT_BIDDING.place(command.path("auctionId").asLong(),
                                 command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
+                        case "CHAT_OPEN" -> PERSISTENT_CHAT.open(command.path("productId").asLong(),
+                                command.path("userId").asText(""), requestId);
+                        case "CHAT_LIST" -> PERSISTENT_CHAT.list(command.path("userId").asText(""), requestId);
+                        case "CHAT_HISTORY" -> PERSISTENT_CHAT.history(command.path("roomId").asLong(),
+                                command.path("userId").asText(""), requestId);
+                        case "CHAT_SEND" -> PERSISTENT_CHAT.send(command.path("roomId").asLong(),
+                                command.path("userId").asText(""), command.path("content").asText(""), requestId);
                         default -> error("ERROR", requestId, "Unsupported command");
                     };
                 } catch (Exception invalid) {

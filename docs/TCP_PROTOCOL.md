@@ -34,6 +34,17 @@
 
 DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.env`에 설정되어야 합니다. Java 서버는 루프백 주소에서만 TCP를 수신합니다. 메모리 명령은 시안 테스트용이며 DB 입찰과 상태를 공유하지 않습니다.
 
+## 1:1 일반 거래 채팅
+
+웹 서버는 HTTP 요청의 로그인 쿠키를 Supabase Auth로 확인한 다음 아래 명령에 검증된 `userId`를 넣어 Java 서버에 전달합니다.
+
+- `CHAT_OPEN`: `productId`, `userId`. Java 서버가 판매자 본인 여부를 확인하고 상품별·구매자별 1:1 방을 생성하거나 기존 방을 반환합니다.
+- `CHAT_LIST`: `userId`. 해당 사용자가 참여한 방만 반환합니다.
+- `CHAT_HISTORY`: `roomId`, `userId`. 방 멤버에게만 메시지 내역을 반환합니다.
+- `CHAT_SEND`: `roomId`, `userId`, `content`. 멤버만 메시지를 DB에 저장할 수 있습니다.
+
+메시지 저장 성공 후 웹 서버는 `CHAT_MESSAGE`를 방의 두 멤버가 연결한 WebSocket에만 보냅니다. 채팅방 생성은 판매자에게 `CHAT_ROOM_CREATED`로 알립니다. 일반 상품 채팅은 `PRODUCT_INQUIRY` 방을 사용합니다. 낙찰 후 `PRIVATE_TRADE` 방 자동 생성은 별도 구현이 필요합니다.
+
 ## 예정된 메시지
 
 - AUCTION_EXTENDED

@@ -7,7 +7,6 @@ import net from 'node:net';
 import { createClient } from '@supabase/supabase-js';
 import multer from 'multer';
 import { WebSocket, WebSocketServer } from 'ws';
-import { openRoom, listRooms, roomMessages, sendMessage } from './chat.js';
 
 config({ path: fileURLToPath(new URL('../../.env', import.meta.url)) });
 
@@ -278,15 +277,17 @@ app.post('/api/chat/rooms', async (request, response) => {
   const productId = Number(request.body?.productId);
   if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
   try {
-    const { roomId, sellerId } = await openRoom(productId, user.id);
+    const result = await requestAuctionServer({ type: 'CHAT_OPEN', requestId: randomUUID(),
+      productId, userId: user.id });
+    if (result.type !== 'CHAT_ROOM_OPENED') return response.status(409).json({ error: result.message });
+    const { roomId, sellerId } = result;
     const event = JSON.stringify({ type: 'CHAT_ROOM_CREATED', roomId });
     for (const client of clients) if (client.readyState === WebSocket.OPEN
       && client.userId === sellerId) client.send(event);
     return response.status(201).json({ roomId });
   } catch (error) {
     console.error('Open chat room:', error.message);
-    return response.status(409).json({ error: error.message.startsWith('Chat database')
-      ? '채팅 DB 연결 설정이 필요합니다.' : error.message });
+    return response.status(503).json({ error: '채팅 서버에 연결할 수 없습니다.' });
   }
 });
 
@@ -294,8 +295,9 @@ app.get('/api/chat/rooms', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
   try {
-    const rooms = await listRooms(user.id);
-    return response.json({ rooms: rooms.map(room => ({ ...room, image_url: room.image_path
+    const result = await requestAuctionServer({ type: 'CHAT_LIST', requestId: randomUUID(), userId: user.id });
+    if (result.type !== 'CHAT_ROOMS') return response.status(503).json({ error: result.message });
+    return response.json({ rooms: result.rooms.map(room => ({ ...room, image_url: room.image_path
       ? supabase.storage.from(productImagesBucket).getPublicUrl(room.image_path).data.publicUrl : null })) });
   } catch (error) {
     console.error('List chat rooms:', error.message);
@@ -309,8 +311,10 @@ app.get('/api/chat/rooms/:id/messages', async (request, response) => {
   const roomId = Number(request.params.id);
   if (!Number.isSafeInteger(roomId) || roomId <= 0) return response.sendStatus(400);
   try {
-    const messages = await roomMessages(roomId, user.id);
-    return messages ? response.json({ messages }) : response.sendStatus(403);
+    const result = await requestAuctionServer({ type: 'CHAT_HISTORY', requestId: randomUUID(),
+      roomId, userId: user.id });
+    return result.type === 'CHAT_HISTORY' ? response.json({ messages: result.messages })
+      : response.status(result.message === 'Not a room member' ? 403 : 503).json({ error: result.message });
   } catch (error) {
     console.error('Read chat messages:', error.message);
     return response.status(503).json({ error: '메시지를 불러올 수 없습니다.' });
@@ -325,8 +329,10 @@ app.post('/api/chat/rooms/:id/messages', async (request, response) => {
   if (!Number.isSafeInteger(roomId) || roomId <= 0 || !content || content.length > 2000)
     return response.sendStatus(400);
   try {
-    const result = await sendMessage(roomId, user.id, content);
-    if (!result) return response.sendStatus(403);
+    const result = await requestAuctionServer({ type: 'CHAT_SEND', requestId: randomUUID(),
+      roomId, userId: user.id, content });
+    if (result.type !== 'CHAT_MESSAGE_SAVED') return response.status(result.message === 'Not a room member' ? 403 : 503)
+      .json({ error: result.message });
     const event = JSON.stringify({ type: 'CHAT_MESSAGE', message: result.message });
     for (const client of clients) if (client.readyState === WebSocket.OPEN
       && result.memberIds.includes(client.userId)) client.send(event);
