@@ -12,6 +12,7 @@ import java.util.concurrent.*;
 public final class AuctionServerApplication {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Map<Long, Auction> AUCTIONS = new ConcurrentHashMap<>();
+    private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding();
 
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(System.getenv().getOrDefault("AUCTION_SERVER_PORT", "9100"));
@@ -43,6 +44,8 @@ public final class AuctionServerApplication {
                         case "AUCTION_REGISTER" -> register(command, requestId);
                         case "AUCTION_GET" -> state(command, requestId);
                         case "BID_PLACE" -> bid(command, requestId);
+                        case "BID_PLACE_DB" -> PERSISTENT_BIDDING.place(command.path("auctionId").asLong(),
+                                command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
                         default -> error("ERROR", requestId, "Unsupported command");
                     };
                 } catch (Exception invalid) {

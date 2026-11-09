@@ -86,6 +86,29 @@ function imageType(buffer) {
   return null;
 }
 
+function requestAuctionServer(command) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: auctionHost, port: auctionPort });
+    let reply = '';
+    socket.setTimeout(8000);
+    socket.on('connect', () => socket.write(JSON.stringify(command) + '\n'));
+    socket.on('data', chunk => {
+      reply += chunk.toString('utf8');
+      if (reply.length > 16384) return socket.destroy(new Error('Auction response too large'));
+      const end = reply.indexOf('\n');
+      if (end < 0) return;
+      try {
+        const result = JSON.parse(reply.slice(0, end));
+        socket.end();
+        resolve(result);
+      } catch (error) { socket.destroy(error); }
+    });
+    socket.on('timeout', () => socket.destroy(new Error('Auction server timeout')));
+    socket.on('error', reject);
+    socket.on('close', () => { if (!reply.includes('\n')) reject(new Error('Auction server disconnected')); });
+  });
+}
+
 app.get('/api/health', (_request, response) => {
   response.json({
     service: 'eclipse-market-web',
@@ -105,7 +128,7 @@ app.get('/api/products', async (_request, response) => {
       id, seller_id, sale_type, title, description, category, condition_grade,
       price, image_path, status, created_at,
       profiles!products_seller_id_fkey(nickname),
-      auctions(start_price, current_price, buy_now_price, bid_increment, ends_at, status)
+      auctions(start_price, current_price, buy_now_price, bid_increment, ends_at, status, version)
     `)
     .eq('status', 'OPEN')
     .order('created_at', { ascending: false });
@@ -194,6 +217,44 @@ app.post('/api/products', receiveProductImage, async (request, response) => {
     return response.status(500).json({ error: '상품 등록에 실패했습니다.' });
   }
   return response.status(201).json({ id: productId });
+});
+
+app.post('/api/auctions/:id/bids', async (request, response) => {
+  const token = readAccessToken(request);
+  if (!token) return response.status(401).json({ error: '로그인이 필요합니다.' });
+  if (!supabase) return response.status(503).json({ error: 'Supabase is not configured' });
+  const id = Number(request.params.id);
+  const amount = Number(request.body?.amount);
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(amount)
+      || amount < 1000 || amount > 100000000) {
+    return response.status(400).json({ error: '입찰 금액을 확인해 주세요.' });
+  }
+  const { data, error } = await createPublicClient().auth.getUser(token);
+  if (error || !data.user) return response.status(401).json({ error: '다시 로그인해 주세요.' });
+  let result;
+  try {
+    result = await requestAuctionServer({
+      type: 'BID_PLACE_DB', requestId: randomUUID(), auctionId: id,
+      bidderId: data.user.id, amount
+    });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+  if (result.type !== 'BID_ACCEPTED') {
+    const message = result.message === 'Database connection is not configured'
+      ? '경매 DB 연결 설정이 필요합니다.'
+      : result.message === 'Auction closed' ? '이미 종료된 경매예요.'
+      : result.message === 'Database unavailable' || result.message === 'Bid could not be saved'
+        ? '입찰 저장에 실패했습니다. 다시 시도해 주세요.'
+        : '최소 입찰가와 상품 상태를 확인해 주세요.';
+    return response.status(result.message === 'Database connection is not configured' ? 503 : 409)
+      .json({ error: message, minimum: result.minimum });
+  }
+  const event = JSON.stringify({ type: 'BID_ACCEPTED', auctionId: id,
+    currentPrice: result.currentPrice, version: result.version, endsAt: result.endsAt,
+    extended: result.extended });
+  for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(event);
+  return response.status(201).json({ bid: result });
 });
 
 app.post('/api/auth/signup', async (request, response) => {

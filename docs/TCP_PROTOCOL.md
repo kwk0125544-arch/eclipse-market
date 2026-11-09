@@ -26,7 +26,13 @@
 
 `AUCTION_GET`은 `auctionId`로 현재 메모리 상태를 조회합니다.
 
-현재 이 상태는 프로토콜과 동시성 엔진을 검증하기 위한 메모리 구현입니다. 서버 재시작 시 초기화되며, 웹 API와 DB 저장 및 사용자 인증 연결 전에는 실제 거래에 사용하면 안 됩니다.
+메모리 명령은 프로토콜과 동시성 엔진을 검증하기 위한 시안입니다. 서버 재시작 시 초기화되므로 실제 웹 입찰은 아래 DB 명령을 사용합니다.
+
+## DB 입찰 명령
+
+웹 서버가 로그인 쿠키를 Supabase Auth로 검증한 뒤 `BID_PLACE_DB`를 Java 서버에 보냅니다. 필드는 `requestId`, `auctionId`, `bidderId`, `amount`입니다. Java 서버는 PostgreSQL에서 해당 경매 행을 `FOR UPDATE`로 잠그고 최저가·판매자·마감 시각을 검사한 후 `bids` 삽입과 `auctions` 최고가 및 버전 갱신을 한 트랜잭션으로 커밋합니다. 성공 응답 `BID_ACCEPTED`는 웹 서버가 WebSocket으로 브라우저에 전달합니다.
+
+DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.env`에 설정되어야 합니다. Java 서버는 루프백 주소에서만 TCP를 수신합니다. 메모리 명령은 시안 테스트용이며 DB 입찰과 상태를 공유하지 않습니다.
 
 ## 예정된 메시지
 

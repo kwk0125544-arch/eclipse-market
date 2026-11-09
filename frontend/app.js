@@ -107,7 +107,8 @@ function fromApiProduct(row) {
     status: String(auctionData?.status ?? row.status).toLowerCase(),
     createdAt: new Date(row.created_at).getTime(),
     endsAt: auctionData?.ends_at ? new Date(auctionData.ends_at).getTime() : null,
-    bids: [], count: 0, views: 0, likes: 0, antiSniping: true
+    bids: [], count: Number(auctionData?.version ?? 0), version: Number(auctionData?.version ?? 0),
+    views: 0, likes: 0, antiSniping: true
   };
 }
 
@@ -316,7 +317,8 @@ function renderDetail(id) {
   const closed = product.status!=='open';
   const own = product.seller==='나';
   const eligible = product.buyer==='나'||own;
-  const minimum = product.bids.length?product.price+product.increment:product.startPrice;
+  const minimum = (product.remote ? product.version > 0 : product.bids.length)
+    ? product.price + product.increment : product.startPrice;
   app.innerHTML = `<div class="breadcrumb"><a href="#/">홈</a><span>›</span><span>${product.category}</span><span>›</span><span>${auction?'실시간 경매':'중고거래'}</span></div>
   <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 ${product.views} · 찜 ${product.likes}</span></div></div>
   <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span></div><h1>${escapeHtml(product.title)}</h1>
@@ -328,7 +330,7 @@ function renderDetail(id) {
   own?'<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>':
   auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" max="${product.buyNow}" step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts"><button type="button" data-action="increment" data-amount="5000">+5,000원</button><button type="button" data-action="increment" data-amount="10000">+10,000원</button><button type="button" data-action="increment" data-amount="50000">+50,000원</button></div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button><button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
   `<div class="action-row"><button class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
-  ${auction&&!closed?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
+  ${auction&&!closed&&!product.remote?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
   <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div><div class="panel"><h2>${auction?`입찰 내역 <span class="tag red">${product.count||product.bids.length}</span>`:'거래 안내'}</h2>${auction?bidsTable(product):'<p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p>'}</div></section>`;
 }
 function ensureChat(product) {
@@ -402,6 +404,7 @@ function finishAuction(product,buyer,price) {
 function settleExpired() {
   let changed=false;
   state.products.forEach(product=>{
+    if (product.remote) return;
     if(product.type==='auction'&&product.status==='open'&&product.endsAt<=Date.now()) {
       const leader=product.bids[0];
       finishAuction(product,leader?.name,product.price);
@@ -413,10 +416,12 @@ function settleExpired() {
 }
 function placeBid(id,amount,name) {
   const product=getProduct(id);
+  if (product?.remote) { void placeRemoteBid(product, amount); return; }
   settleExpired();
   if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');render();return;}
   if(product.seller===name) {toast('내 상품에는 입찰할 수 없어요.');return;}
-  const minimum=product.bids.length?product.price+product.increment:product.startPrice;
+  const minimum=(product.remote ? product.version > 0 : product.bids.length)
+    ?product.price+product.increment:product.startPrice;
   if(!Number.isSafeInteger(amount)||amount<minimum) {toast(`${money(minimum)}원 이상 입력해 주세요.`);return;}
   if(amount>=product.buyNow) {showBuyModal(id);return;}
   product.price=amount;
@@ -427,6 +432,42 @@ function placeBid(id,amount,name) {
   save();render();
   toast(extended?'입찰이 반영되고 마감 시간이 10초 연장되었어요.':name==='나'?'최고가 입찰에 성공했어요.':'다른 사용자의 입찰이 반영되었어요.');
 }
+async function placeRemoteBid(product, amount) {
+  if (!signedInUser) { showAuthForm('login', '입찰하려면 먼저 로그인해 주세요.'); return; }
+  const button = document.querySelector('#bid-form [type="submit"]');
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch(`/api/auctions/${product.databaseId}/bids`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount })
+    });
+    const result = await response.json();
+    if (!response.ok) { toast(result.error || '입찰에 실패했어요.'); return; }
+    applyBidEvent(result.bid);
+    toast(result.bid.extended ? '입찰 성공! 마감 시간이 10초 연장됐어요.' : '최고가 입찰에 성공했어요.');
+  } catch { toast('경매 서버에 연결할 수 없어요.'); }
+  finally { if (button?.isConnected) button.disabled = false; }
+}
+function applyBidEvent(event) {
+  const product = getProduct(`db-${event.auctionId}`);
+  if (!product?.remote || Number(event.version) <= (product.version || 0)) return;
+  product.price = Number(event.currentPrice);
+  product.version = Number(event.version);
+  product.count = Number(event.version);
+  product.endsAt = new Date(event.endsAt).getTime();
+  save(); render();
+}
+const liveProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+let liveSocket;
+function connectLiveBids() {
+  liveSocket = new WebSocket(`${liveProtocol}//${location.host}/ws`);
+  liveSocket.addEventListener('message', message => {
+    try { const event = JSON.parse(message.data); if (event.type === 'BID_ACCEPTED') applyBidEvent(event); }
+    catch { /* Ignore malformed events. */ }
+  });
+  liveSocket.addEventListener('close', () => setTimeout(connectLiveBids, 3000));
+}
+connectLiveBids();
 function showBuyModal(id) {
   const product=getProduct(id);
   if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');return;}
@@ -480,7 +521,10 @@ document.addEventListener('click',event=>{
     const product=getProduct(route()[1]);
     input.value=Math.min(Number(input.value)+Number(button.dataset.amount),product.buyNow);
   }
-  if(action==='buy') showBuyModal(id);
+  if(action==='buy') {
+    if (getProduct(id)?.remote) toast('즉시구매는 서버 거래 기능 연결 후 사용할 수 있어요.');
+    else showBuyModal(id);
+  }
   if(action==='confirm-buy') {
     settleExpired();
     const product=getProduct(id);

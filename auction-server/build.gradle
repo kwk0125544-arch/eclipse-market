@@ -23,3 +23,21 @@ dependencies {
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.3'
 }
 
+tasks.withType(JavaExec).configureEach {
+    def localEnv = file('../.env')
+    if (localEnv.exists()) {
+        localEnv.eachLine('UTF-8') { line ->
+            def entry = line.trim()
+            if (!entry || entry.startsWith('#') || !entry.contains('=')) return
+            def splitAt = entry.indexOf('=')
+            def key = entry.substring(0, splitAt).trim()
+            if (key in ['DATABASE_URL', 'DATABASE_USER', 'DATABASE_PASSWORD', 'AUCTION_SERVER_PORT']) {
+                def value = entry.substring(splitAt + 1).trim()
+                if (value.length() >= 2 && ((value.startsWith('"') && value.endsWith('"')) ||
+                        (value.startsWith("'") && value.endsWith("'")))) value = value.substring(1, value.length() - 1)
+                environment key, value
+            }
+        }
+    }
+}
+
