@@ -14,6 +14,21 @@ begin
 end;
 $$;
 
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = ''
+as $$
+begin
+  insert into public.profiles (id, nickname)
+  values (
+    new.id,
+    coalesce(nullif(trim(new.raw_user_meta_data ->> 'nickname'), ''), 'user-' || left(new.id::text, 8))
+  );
+  return new;
+end;
+$$;
+
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   nickname varchar(40) not null unique,
@@ -117,6 +132,11 @@ create table if not exists public.favorites (
   primary key (user_id, product_id)
 );
 
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute function public.handle_new_user();
+
 drop trigger if exists profiles_set_updated_at on public.profiles;
 create trigger profiles_set_updated_at before update on public.profiles
 for each row execute function public.set_updated_at();
@@ -143,6 +163,7 @@ revoke all on table public.profiles, public.products, public.auctions, public.bi
   public.favorites from anon, authenticated;
 grant select on table public.profiles, public.products, public.auctions to anon, authenticated;
 grant insert, update on table public.profiles, public.products to authenticated;
+grant insert on table public.auctions to authenticated;
 grant select on table public.bids, public.transactions, public.favorites to authenticated;
 grant insert, delete on table public.favorites to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
@@ -167,6 +188,17 @@ using (seller_id = (select auth.uid())) with check (seller_id = (select auth.uid
 
 drop policy if exists "auctions are publicly readable" on public.auctions;
 create policy "auctions are publicly readable" on public.auctions for select to anon, authenticated using (true);
+drop policy if exists "sellers create own auctions" on public.auctions;
+create policy "sellers create own auctions" on public.auctions for insert to authenticated
+with check (
+  exists (
+    select 1 from public.products
+    where products.id = auctions.product_id
+      and products.seller_id = (select auth.uid())
+  )
+  and current_price = start_price and winner_id is null and version = 0
+  and status in ('SCHEDULED', 'OPEN')
+);
 drop policy if exists "users read own bids" on public.bids;
 create policy "users read own bids" on public.bids for select to authenticated
 using (bidder_id = (select auth.uid()));
@@ -186,4 +218,33 @@ using (user_id = (select auth.uid()));
 
 -- Node/Java servers own bid acceptance, settlement and chat writes.
 -- Never expose a Supabase secret/service-role key to browser code.
+
+create or replace function public.create_listing(
+  p_sale_type text, p_title text, p_description text, p_category text,
+  p_condition_grade text, p_price numeric, p_buy_now_price numeric,
+  p_duration_seconds integer
+)
+returns bigint language plpgsql security invoker set search_path = '' as $$
+declare listing_id bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required' using errcode = '42501'; end if;
+  if p_sale_type not in ('FIXED_PRICE', 'AUCTION') then raise exception 'Invalid sale type' using errcode = '22023'; end if;
+  if length(trim(p_title)) < 2 or length(trim(p_title)) > 150 then raise exception 'Invalid title' using errcode = '22023'; end if;
+  if p_price < 1000 or p_price > 100000000 then raise exception 'Invalid price' using errcode = '22023'; end if;
+  if p_sale_type = 'AUCTION' and (p_buy_now_price is null or p_buy_now_price <= p_price
+    or p_duration_seconds < 60 or p_duration_seconds > 604800) then
+    raise exception 'Invalid auction settings' using errcode = '22023';
+  end if;
+  insert into public.products (seller_id, sale_type, title, description, category, condition_grade, price, image_path, status)
+  values (auth.uid(), p_sale_type, trim(p_title), trim(p_description), trim(p_category), p_condition_grade, p_price, null, 'OPEN')
+  returning id into listing_id;
+  if p_sale_type = 'AUCTION' then
+    insert into public.auctions (product_id, start_price, current_price, buy_now_price, bid_increment, starts_at, ends_at, status)
+    values (listing_id, p_price, p_price, p_buy_now_price, 5000, now(), now() + make_interval(secs => p_duration_seconds), 'OPEN');
+  end if;
+  return listing_id;
+end;
+$$;
+revoke all on function public.create_listing(text, text, text, text, text, numeric, numeric, integer) from public;
+grant execute on function public.create_listing(text, text, text, text, text, numeric, numeric, integer) to authenticated;
 

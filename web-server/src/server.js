@@ -13,15 +13,47 @@ const auctionHost = process.env.AUCTION_SERVER_HOST || '127.0.0.1';
 const auctionPort = Number(process.env.AUCTION_SERVER_PORT || 9100);
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY;
-const supabase = supabaseUrl && supabaseKey && !supabaseKey.startsWith('PASTE_')
-  ? createClient(supabaseUrl, supabaseKey, {
+const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey && !supabaseKey.startsWith('PASTE_'));
+const createPublicClient = () => createClient(supabaseUrl, supabaseKey, {
       auth: { persistSession: false, autoRefreshToken: false }
-    })
-  : null;
+    });
+const createUserClient = token => createClient(supabaseUrl, supabaseKey, {
+  global: { headers: { Authorization: `Bearer ${token}` } },
+  auth: { persistSession: false, autoRefreshToken: false }
+});
+const supabase = isSupabaseConfigured ? createPublicClient() : null;
 
 const app = express();
 app.use(express.json());
-app.use(express.static(new URL('../../frontend', import.meta.url).pathname));
+app.use(express.static(fileURLToPath(new URL('../../frontend/', import.meta.url))));
+
+const authCookie = 'eclipse_access';
+const authCookieOptions = {
+  httpOnly: true,
+  sameSite: 'strict',
+  secure: process.env.NODE_ENV === 'production',
+  path: '/api'
+};
+
+app.use('/api/auth', (_request, response, next) => {
+  response.set('Cache-Control', 'no-store');
+  next();
+});
+
+function setAuthCookie(response, session) {
+  response.cookie(authCookie, session.access_token, {
+    ...authCookieOptions,
+    maxAge: session.expires_in * 1000
+  });
+}
+
+function account(user) {
+  return { id: user.id, email: user.email, nickname: user.user_metadata?.nickname };
+}
+
+function readAccessToken(request) {
+  return request.headers.cookie?.match(/(?:^|;\s*)eclipse_access=([\w.-]+)/)?.[1] || null;
+}
 
 app.get('/api/health', (_request, response) => {
   response.json({
@@ -38,7 +70,12 @@ app.get('/api/products', async (_request, response) => {
 
   const { data, error } = await supabase
     .from('products')
-    .select('id, sale_type, title, category, condition_grade, price, image_path, status, created_at')
+    .select(`
+      id, seller_id, sale_type, title, description, category, condition_grade,
+      price, image_path, status, created_at,
+      profiles!products_seller_id_fkey(nickname),
+      auctions(start_price, current_price, buy_now_price, bid_increment, ends_at, status)
+    `)
     .eq('status', 'OPEN')
     .order('created_at', { ascending: false });
 
@@ -47,6 +84,131 @@ app.get('/api/products', async (_request, response) => {
   }
 
   return response.json({ products: data });
+});
+
+app.post('/api/products', async (request, response) => {
+  const token = readAccessToken(request);
+  if (!token) return response.status(401).json({ error: '로그인이 필요합니다.' });
+  if (!supabase) return response.status(503).json({ error: 'Supabase is not configured' });
+
+  const authClient = createPublicClient();
+  const { data: authData, error: authError } = await authClient.auth.getUser(token);
+  if (authError || !authData.user) {
+    response.clearCookie(authCookie, authCookieOptions);
+    return response.status(401).json({ error: '로그인이 만료되었습니다. 다시 로그인해 주세요.' });
+  }
+
+  const type = request.body?.type === 'auction' ? 'AUCTION' : 'FIXED_PRICE';
+  const title = String(request.body?.title || '').trim();
+  const description = String(request.body?.description || '').trim();
+  const category = String(request.body?.category || '').trim();
+  const condition = String(request.body?.condition || '');
+  const price = Number(request.body?.price);
+  const buyNowPrice = type === 'AUCTION' ? Number(request.body?.buyNow) : null;
+  const durationSeconds = type === 'AUCTION' ? Number(request.body?.duration) : 0;
+  const allowedConditions = new Set(['LIKE_NEW', 'GOOD', 'USED']);
+
+  if (title.length < 2 || title.length > 150 || !description || !category
+      || !allowedConditions.has(condition) || !Number.isSafeInteger(price)
+      || price < 1000 || price > 100000000) {
+    return response.status(400).json({ error: '상품 정보를 다시 확인해 주세요.' });
+  }
+  if (type === 'AUCTION' && (!Number.isSafeInteger(buyNowPrice) || buyNowPrice <= price
+      || !Number.isSafeInteger(durationSeconds) || durationSeconds < 60 || durationSeconds > 604800)) {
+    return response.status(400).json({ error: '경매 가격과 진행 시간을 다시 확인해 주세요.' });
+  }
+
+  const { data: productId, error } = await createUserClient(token).rpc('create_listing', {
+    p_sale_type: type,
+    p_title: title,
+    p_description: description,
+    p_category: category,
+    p_condition_grade: condition,
+    p_price: price,
+    p_buy_now_price: buyNowPrice,
+    p_duration_seconds: durationSeconds
+  });
+  if (error) {
+    console.error('Create listing failed:', error.code);
+    return response.status(500).json({ error: '상품 등록에 실패했습니다.' });
+  }
+  return response.status(201).json({ id: productId });
+});
+
+app.post('/api/auth/signup', async (request, response) => {
+  if (!supabase) {
+    return response.status(503).json({ error: 'Supabase is not configured' });
+  }
+
+  const email = String(request.body?.email || '').trim().toLowerCase();
+  const password = String(request.body?.password || '');
+  const nickname = String(request.body?.nickname || '').trim();
+  if (!email || password.length < 8 || nickname.length < 2 || nickname.length > 40) {
+    return response.status(400).json({
+      error: '이메일, 8자 이상의 비밀번호, 2~40자의 닉네임을 입력해 주세요.'
+    });
+  }
+
+  const authClient = createPublicClient();
+  const { data, error } = await authClient.auth.signUp({
+    email,
+    password,
+    options: { data: { nickname } }
+  });
+  if (error) {
+    return response.status(400).json({ error: error.message });
+  }
+
+  if (data.session) setAuthCookie(response, data.session);
+  return response.status(201).json({
+    user: data.session ? account(data.session.user) : null,
+    emailConfirmationRequired: !data.session
+  });
+});
+
+app.post('/api/auth/login', async (request, response) => {
+  if (!supabase) {
+    return response.status(503).json({ error: 'Supabase is not configured' });
+  }
+
+  const email = String(request.body?.email || '').trim().toLowerCase();
+  const password = String(request.body?.password || '');
+  if (!email || !password) {
+    return response.status(400).json({ error: '이메일과 비밀번호를 입력해 주세요.' });
+  }
+
+  const authClient = createPublicClient();
+  const { data, error } = await authClient.auth.signInWithPassword({ email, password });
+  if (error) {
+    if (error.code === 'email_not_confirmed') {
+      return response.status(401).json({ error: '가입 확인 이메일에서 인증을 완료해 주세요.' });
+    }
+    return response.status(401).json({ error: '이메일 또는 비밀번호를 확인해 주세요.' });
+  }
+
+  setAuthCookie(response, data.session);
+  return response.json({ user: account(data.user) });
+});
+
+app.get('/api/auth/me', async (request, response) => {
+  const token = readAccessToken(request);
+  if (!token) return response.json({ user: null });
+  if (!supabase) return response.sendStatus(503);
+
+  const { data, error } = await createPublicClient().auth.getUser(token);
+  if (error || !data.user) {
+    if (error && error.status !== 400 && error.status !== 401 && error.status !== 403) {
+      return response.sendStatus(503);
+    }
+    response.clearCookie(authCookie, authCookieOptions);
+    return response.json({ user: null });
+  }
+  return response.json({ user: account(data.user) });
+});
+
+app.post('/api/auth/logout', (_request, response) => {
+  response.clearCookie(authCookie, authCookieOptions);
+  response.sendStatus(204);
 });
 
 const server = createServer(app);

@@ -35,6 +35,8 @@ const categories = [
   ['전체','grid'],['디지털·가전','headphones'],['의류','shirt'],['신발','shoe'],
   ['가방·잡화','bag'],['가구·리빙','chair'],['스포츠','ball'],['취미·컬렉션','star'],
 ];
+const conditionCodes = {'거의 새 상품':'LIKE_NEW','사용감 적음':'GOOD','사용감 있음':'USED'};
+const conditionLabels = {LIKE_NEW:'거의 새 상품',GOOD:'사용감 적음',USED:'사용감 있음'};
 const storageKey = 'eclipse-market-prototype-v1';
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#modal');
@@ -46,6 +48,7 @@ let listType = 'all';
 let profileTab = 'bids';
 let draftImage = '';
 let toastTimer;
+let signedInUser = null;
 
 function seedState() {
   const now = Date.now();
@@ -79,6 +82,43 @@ function readState() {
   return seedState();
 }
 let state = readState();
+
+function fromApiProduct(row) {
+  const auctionData = Array.isArray(row.auctions) ? row.auctions[0] : row.auctions;
+  const sellerProfile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+  const auction = row.sale_type === 'AUCTION';
+  return {
+    id: `db-${row.id}`,
+    databaseId: row.id,
+    remote: true,
+    title: row.title,
+    category: row.category,
+    condition: conditionLabels[row.condition_grade] || row.condition_grade,
+    description: row.description,
+    price: Number(auctionData?.current_price ?? row.price),
+    startPrice: Number(auctionData?.start_price ?? row.price),
+    buyNow: auctionData?.buy_now_price == null ? null : Number(auctionData.buy_now_price),
+    increment: Number(auctionData?.bid_increment ?? 5000),
+    type: auction ? 'auction' : 'sale',
+    image: row.image_path || 'assets/placeholder.svg',
+    sellerId: row.seller_id,
+    seller: row.seller_id === signedInUser?.id ? '나' : (sellerProfile?.nickname || '이클립스 판매자'),
+    status: String(auctionData?.status ?? row.status).toLowerCase(),
+    createdAt: new Date(row.created_at).getTime(),
+    endsAt: auctionData?.ends_at ? new Date(auctionData.ends_at).getTime() : null,
+    bids: [], count: 0, views: 0, likes: 0, antiSniping: true
+  };
+}
+
+async function loadRemoteProducts() {
+  const response = await fetch('/api/products');
+  if (!response.ok) throw new Error('Products request failed');
+  const result = await response.json();
+  const remoteProducts = result.products.map(fromApiProduct);
+  state.products = [...remoteProducts, ...state.products.filter(product => !product.remote)];
+  save();
+  render();
+}
 function save() {
   try { localStorage.setItem(storageKey,JSON.stringify(state)); }
   catch { toast('브라우저 저장 공간이 부족해 이번 변경은 새로고침 시 사라질 수 있어요.'); }
@@ -95,6 +135,110 @@ function openModal(content) {
   if (!dialog.open) dialog.showModal();
 }
 const modalHeading = title => `<div class="modal-heading"><h2>${title}</h2><button data-action="close" aria-label="닫기">${icon('close')}</button></div>`;
+
+function showAuthForm(mode, message = '') {
+  const signup = mode === 'signup';
+  const title = signup ? '회원가입' : '로그인';
+  openModal(`${modalHeading(title)}
+    <form id="auth-form" data-mode="${mode}">
+      <label class="field">이메일<input name="email" type="email" autocomplete="email" required></label>
+      <label class="field">비밀번호<input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8"' : ''} required></label>
+      ${signup ? '<label class="field">닉네임<input name="nickname" minlength="2" maxlength="40" required></label>' : ''}
+      <p class="note" role="status">${escapeHtml(message)}</p>
+      <div class="action-row">
+        <button class="btn primary" type="submit">${title}</button>
+        <button class="btn" type="button" data-action="${signup ? 'auth-login' : 'auth-signup'}">${signup ? '로그인으로' : '회원가입'}</button>
+      </div>
+    </form>`);
+  dialog.querySelector('input').focus();
+}
+
+function setAccount(user) {
+  signedInUser = user;
+  const button = document.querySelector('#account-button');
+  button.hidden = false;
+  button.textContent = user ? '계정' : '로그인';
+  button.dataset.action = user ? 'auth-account' : 'auth-login';
+}
+
+async function submitListing(form) {
+  if (!signedInUser) {
+    showAuthForm('login', '상품을 등록하려면 먼저 로그인해 주세요.');
+    return;
+  }
+  const data = new FormData(form);
+  const auction = data.get('type') === 'auction';
+  const payload = {
+    type: data.get('type'),
+    title: data.get('title').trim(),
+    category: data.get('category'),
+    condition: conditionCodes[data.get('condition')],
+    description: data.get('description').trim(),
+    price: Number(data.get('price')),
+    buyNow: auction ? Number(data.get('buyNow')) : null,
+    duration: auction ? Number(data.get('duration')) : 0
+  };
+  if (auction && payload.buyNow <= payload.price) {
+    toast('즉시구매가는 시작가보다 높게 설정해 주세요.');
+    return;
+  }
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  submit.textContent = '등록 중…';
+  try {
+    const response = await fetch('/api/products', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 401) setAccount(null);
+      toast(result.error || '상품 등록에 실패했어요.');
+      return;
+    }
+    draftImage = '';
+    await loadRemoteProducts();
+    navigate(`#/product/db-${result.id}`);
+    toast('상품이 Supabase에 등록되었어요.');
+  } catch {
+    toast('서버에 연결할 수 없어요. 다시 시도해 주세요.');
+  } finally {
+    submit.disabled = false;
+    submit.innerHTML = `상품 등록하기 ${icon('arrow')}`;
+  }
+}
+
+async function submitAuth(form) {
+  const submit = form.querySelector('[type="submit"]');
+  const status = form.querySelector('[role="status"]');
+  submit.disabled = true;
+  status.textContent = '처리 중이에요…';
+  try {
+    const response = await fetch(`/api/auth/${form.dataset.mode}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.fromEntries(new FormData(form)))
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      status.textContent = result.error || '요청에 실패했어요. 다시 시도해 주세요.';
+      return;
+    }
+    if (result.user) setAccount(result.user);
+    if (!dialog.open || !form.isConnected) return;
+    if (result.emailConfirmationRequired) {
+      showAuthForm('login', '인증 이메일을 받았다면 링크를 눌러 인증한 뒤 로그인해 주세요.');
+      return;
+    }
+    dialog.close();
+    toast('로그인했어요.');
+  } catch {
+    status.textContent = '서버에 연결할 수 없어요. 다시 시도해 주세요.';
+  } finally {
+    submit.disabled = false;
+  }
+}
 function getProduct(id) { return state.products.find(product => product.id === id); }
 function remaining(product) {
   const seconds = Math.max(0,Math.ceil((product.endsAt-Date.now())/1000));
@@ -222,7 +366,7 @@ function renderSell() {
   <section class="form-section"><h2>상품 정보</h2><label class="field">상품명<input name="title" required maxlength="80" placeholder="브랜드, 상품명, 모델명을 적어주세요"></label><div class="form-grid"><label class="field">카테고리<select name="category" required><option value="">카테고리 선택</option>${categories.slice(1).map(([name])=>`<option>${name}</option>`).join('')}</select></label><label class="field">상품 상태<select name="condition"><option>거의 새 상품</option><option>사용감 적음</option><option>사용감 있음</option></select></label></div><label class="field">상품 설명<textarea name="description" required maxlength="2000" placeholder="사용 기간, 구성품, 상태 등 구매자에게 알려줄 내용을 적어주세요."></textarea></label></section>
   <section class="form-section"><h2 id="price-title">판매 가격</h2><label class="field"><span id="price-label">가격 (원)</span><input type="number" name="price" required min="1000" max="100000000" step="1000" placeholder="예) 50000" inputmode="numeric"></label>
   <div id="auction-fields" hidden><div class="form-grid"><label class="field">즉시구매가 (원)<input type="number" name="buyNow" min="1000" max="100000000" step="1000" placeholder="예) 150000"></label><label class="field">경매 진행 시간<select name="duration"><option value="86400">24시간</option><option value="259200">3일</option><option value="604800">7일</option><option value="60">1분 · 시안 체험용</option></select></label></div><p class="helper">최소 입찰 단위는 5,000원이에요. 마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.</p></div></section>
-  <p class="notice-inline">이 화면은 웹 시안이에요. 등록한 상품과 대화는 현재 브라우저에 저장됩니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
+  <p class="notice-inline">등록한 상품은 계정에 연결되어 Supabase에 저장됩니다. 상품 사진은 다음 단계에서 Storage에 연결합니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
 }
 function renderMy() {
   const own = state.products.filter(p=>p.seller==='나');
@@ -299,6 +443,21 @@ document.addEventListener('click',event=>{
   if(!button) return;
   const {action,id}=button.dataset;
   if(action==='close') dialog.close();
+  if(action==='auth-login') showAuthForm('login');
+  if(action==='auth-signup') showAuthForm('signup');
+  if(action==='auth-account' && signedInUser) {
+    openModal(`${modalHeading('내 계정')}<p class="note">${escapeHtml(signedInUser.nickname || signedInUser.email)}</p><button class="btn" data-action="auth-logout">로그아웃</button>`);
+  }
+  if(action==='auth-logout') {
+    button.disabled = true;
+    fetch('/api/auth/logout', { method: 'POST' }).then(response => {
+      if (!response.ok) throw new Error('Logout failed');
+      setAccount(null);
+      if (button.isConnected) dialog.close();
+      toast('로그아웃했어요.');
+    }).catch(() => toast('로그아웃을 다시 시도해 주세요.'))
+      .finally(() => { button.disabled = false; });
+  }
   if(action==='like') {
     state.likes=state.likes.includes(id)?state.likes.filter(value=>value!==id):[...state.likes,id];
     save();render();toast(state.likes.includes(id)?'찜한 상품에 담았어요.':'찜한 상품에서 해제했어요.');
@@ -370,6 +529,11 @@ document.addEventListener('change',async event=>{
   }
 });
 document.addEventListener('submit',event=>{
+  if (event.target.id === 'auth-form') {
+    event.preventDefault();
+    void submitAuth(event.target);
+    return;
+  }
   if(event.target.id==='bid-form') {event.preventDefault();placeBid(event.target.dataset.id,Number(document.querySelector('#bid-amount').value),'나');}
   if(event.target.id==='chat-form') {
     event.preventDefault();const input=event.target.elements.message;const text=input.value.trim();if(!text)return;
@@ -377,11 +541,8 @@ document.addEventListener('submit',event=>{
     room.messages.push({sender:room.view,text,time:Date.now()});save();render();document.querySelector('[name="message"]').focus();
   }
   if(event.target.id==='sell-form') {
-    event.preventDefault();const data=new FormData(event.target);const price=Number(data.get('price'));const buyNow=Number(data.get('buyNow'));const auction=data.get('type')==='auction';
-    if(auction&&buyNow<=price) {toast('즉시구매가는 시작가보다 높게 설정해 주세요.');return;}
-    const product={id:`p${Date.now()}`,title:data.get('title').trim(),category:data.get('category'),condition:data.get('condition'),description:data.get('description').trim(),price,startPrice:price,buyNow:auction?buyNow:null,type:data.get('type'),image:draftImage||'assets/placeholder.svg',seller:'나',status:'open',createdAt:Date.now(),endsAt:auction?Date.now()+Number(data.get('duration'))*1000:null,bids:[],count:0,increment:5000,antiSniping:true,views:0,likes:0};
-    if(!product.title||!product.description) {toast('상품명과 설명을 입력해 주세요.');return;}
-    state.products.unshift(product);draftImage='';save();navigate(`#/product/${product.id}`);toast('내 상점에 상품이 등록되었어요.');
+    event.preventDefault();
+    void submitListing(event.target);
   }
 });
 dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close();});
@@ -395,6 +556,13 @@ window.addEventListener('storage',event=>{if(event.key===storageKey){state=readS
 document.querySelectorAll('[data-icon]').forEach(element=>element.innerHTML=icon(element.dataset.icon));
 document.querySelector('#search-icon').innerHTML=icon('search');
 settleExpired();render();
+if (location.protocol === 'http:' || location.protocol === 'https:') {
+  fetch('/api/auth/me').then(response => response.ok ? response.json() : null)
+    .then(async result => {
+      if (result) setAccount(result.user);
+      await loadRemoteProducts();
+    }).catch(() => {});
+}
 setInterval(()=>{
   if(settleExpired()) {
     const page=route()[0];
