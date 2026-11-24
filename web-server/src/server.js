@@ -397,8 +397,9 @@ app.post('/api/chat/rooms/:id/messages', async (request, response) => {
     if (result.type !== 'CHAT_MESSAGE_SAVED') return response.status(result.message === 'Not a room member' ? 403 : 503)
       .json({ error: result.message });
     const event = JSON.stringify({ type: 'CHAT_MESSAGE', message: result.message });
-    for (const client of clients) if (client.readyState === WebSocket.OPEN
-      && result.memberIds.includes(client.userId)) client.send(event);
+    // Retry the cookie-based account lookup at delivery time when the first
+    // WebSocket lookup was still in progress. Only room members receive it.
+    await notifyChatMembers(result.memberIds, event);
     return response.status(201).json({ message: result.message });
   } catch (error) {
     console.error('Send chat message:', error.message);
@@ -486,14 +487,36 @@ const server = createServer(app);
 const webSockets = new WebSocketServer({ server, path: '/api/ws' });
 const clients = new Set();
 
+async function socketUserId(socket) {
+  if (socket.userId) return socket.userId;
+  if (!socket.accessToken || !supabase) return null;
+  try {
+    const { data, error } = await createPublicClient().auth.getUser(socket.accessToken);
+    if (error || !data.user) return null;
+    socket.userId = data.user.id;
+    return socket.userId;
+  } catch {
+    return null;
+  }
+}
+
+async function notifyChatMembers(memberIds, event) {
+  await Promise.all([...clients].map(async client => {
+    if (client.readyState !== WebSocket.OPEN) return;
+    const userId = await socketUserId(client);
+    if (userId && memberIds.includes(userId) && client.readyState === WebSocket.OPEN) {
+      client.send(event);
+    }
+  }));
+}
+
 webSockets.on('connection', (socket, request) => {
   clients.add(socket);
   socket.send(JSON.stringify({ type: 'CONNECTED', service: 'eclipse-market-web' }));
   socket.on('close', () => clients.delete(socket));
-  const token = readAccessToken(request);
-  if (token && supabase) createPublicClient().auth.getUser(token).then(({ data }) => {
-    if (socket.readyState === WebSocket.OPEN) socket.userId = data.user?.id;
-  }).catch(() => {});
+  socket.accessToken = readAccessToken(request);
+  // Start the lookup now, and retry on delivery if this first lookup is slow.
+  void socketUserId(socket);
 });
 
 // Events the Java server pushes on its own (not replies to a request), routed to the right browsers.
