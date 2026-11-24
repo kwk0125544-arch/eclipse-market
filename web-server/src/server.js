@@ -62,18 +62,34 @@ function readAccessToken(request) {
   return request.headers.cookie?.match(/(?:^|;\s*)eclipse_access=([\w.-]+)/)?.[1] || null;
 }
 
+// Asking Supabase "who owns this token?" takes a network round trip, so a
+// confirmed answer is reused for a short time (chat sends several requests).
+const verifiedUsers = new Map();
+const VERIFIED_USER_MS = 60_000;
+
+async function userFromToken(token) {
+  const cached = verifiedUsers.get(token);
+  if (cached && cached.expires > Date.now()) return cached.user;
+  verifiedUsers.delete(token);
+  const { data, error } = await createPublicClient().auth.getUser(token);
+  if (error || !data.user) return null;
+  if (verifiedUsers.size > 500) verifiedUsers.clear();
+  verifiedUsers.set(token, { user: data.user, expires: Date.now() + VERIFIED_USER_MS });
+  return data.user;
+}
+
 async function signedInUser(request, response) {
   const token = readAccessToken(request);
   if (!token || !supabase) {
     response.status(401).json({ error: '로그인이 필요합니다.' });
     return null;
   }
-  const { data, error } = await createPublicClient().auth.getUser(token);
-  if (error || !data.user) {
+  const user = await userFromToken(token);
+  if (!user) {
     response.status(401).json({ error: '다시 로그인해 주세요.' });
     return null;
   }
-  return data.user;
+  return user;
 }
 
 function receiveProductImage(request, response, next) {
@@ -478,7 +494,9 @@ app.get('/api/auth/me', async (request, response) => {
   return response.json({ user: account(data.user) });
 });
 
-app.post('/api/auth/logout', (_request, response) => {
+app.post('/api/auth/logout', (request, response) => {
+  const token = readAccessToken(request);
+  if (token) verifiedUsers.delete(token);
   response.clearCookie(authCookie, authCookieOptions);
   response.sendStatus(204);
 });

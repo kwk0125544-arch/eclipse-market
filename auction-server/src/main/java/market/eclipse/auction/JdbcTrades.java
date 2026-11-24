@@ -32,7 +32,7 @@ final class JdbcTrades {
         catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid buyer"); }
         if (auctionId <= 0) return reject(requestId, "Auction not found");
 
-        try (Connection connection = DriverManager.getConnection(url, user, password)) {
+        try (Connection connection = Db.connect()) {
             connection.setAutoCommit(false);
             try {
                 UUID seller;
@@ -98,7 +98,7 @@ final class JdbcTrades {
                 + "where a.status<>'OPEN' and a.status<>'SCHEDULED' and (p.seller_id=? or a.winner_id=? "
                 + "or exists(select 1 from public.bids b where b.auction_id=p.id and b.bidder_id=?)) "
                 + "order by a.ends_at desc limit 50";
-        try (Connection connection = DriverManager.getConnection(url, user, password);
+        try (Connection connection = Db.connect();
              PreparedStatement query = connection.prepareStatement(sql)) {
             for (int index = 1; index <= 4; index++) query.setObject(index, member);
             List<Map<String, Object>> products = new ArrayList<>();

@@ -219,17 +219,39 @@ async function loadRemoteChats() {
   } catch { /* The local sample remains available when the server is offline. */ }
 }
 
+// Messages typed here that the server has not confirmed yet (or that failed).
+const unsentMessages = new Set();
+function toChatMessage(message) {
+  return { id: message.id, sender: message.sender_id === signedInUser?.id ? 'buyer' : 'seller',
+    text: message.content, time: new Date(message.created_at).getTime() };
+}
+// Puts one confirmed message into its room without asking the server again.
+function addRemoteMessage(message) {
+  const room = state.chats.find(chat => chat.remote && chat.databaseId === Number(message.room_id));
+  if (!room) return false;
+  if (!room.messages.some(item => item.id === message.id)) {
+    const saved = toChatMessage(message);
+    const waiting = saved.sender === 'buyer'
+      ? room.messages.find(item => unsentMessages.has(item) && item.pending && item.text === saved.text) : null;
+    if (waiting) { waiting.serverId = saved.id; room.messages[room.messages.indexOf(waiting)] = saved; unsentMessages.delete(waiting); }
+    else room.messages.push(saved);
+  }
+  room.lastMessage = message.content;
+  save();
+  if (route()[0] === 'chat') render();
+  return true;
+}
+
 async function loadRemoteMessages(room) {
   try {
     const response = await fetch(`/api/chat/rooms/${room.databaseId}/messages`);
     if (!response.ok) return;
     const { messages } = await response.json();
-    room.messages = messages.map(message => ({
-      id: message.id, sender: message.sender_id === signedInUser?.id ? 'buyer' : 'seller',
-      text: message.content, time: new Date(message.created_at).getTime()
-    }));
+    const unsent = room.messages.filter(message => unsentMessages.has(message));
+    room.messages = messages.map(toChatMessage);
     if (room.roomType === 'PRIVATE_TRADE') room.messages.unshift({ sender: 'system',
       text: '경매가 낙찰되어 판매자와 낙찰자 전용 거래 채팅방이 열렸어요.', time: room.messages[0]?.time || Date.now() });
+    room.messages.push(...unsent.filter(message => !room.messages.some(saved => saved.id && saved.id === message.serverId)));
     save();
     if (route()[1] === room.id) render();
   } catch { toast('대화 내용을 불러올 수 없어요.'); }
@@ -248,14 +270,37 @@ function sendChatContent(room, content) {
 }
 
 async function sendRemoteMessage(room, content) {
+  // Show the message right away; the server result replaces it when it arrives.
+  const waiting = { sender: 'buyer', text: content, time: Date.now(), pending: true };
+  unsentMessages.add(waiting);
+  room.messages.push(waiting);
+  render();
   try {
     const response = await fetch(`/api/chat/rooms/${room.databaseId}/messages`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content })
     });
-    if (!response.ok) { toast('메시지를 보낼 수 없어요.'); return; }
-    await loadRemoteMessages(room);
-  } catch { toast('메시지를 보낼 수 없어요.'); }
+    if (!response.ok) throw new Error('send failed');
+    const { message } = await response.json();
+    if (unsentMessages.has(waiting)) {
+      waiting.serverId = message.id;
+      unsentMessages.delete(waiting);
+      const current = state.chats.find(chat => chat.id === room.id) || room;
+      const index = current.messages.indexOf(waiting);
+      if (index >= 0) {
+        if (current.messages.some(item => item.id === message.id)) current.messages.splice(index, 1);
+        else current.messages[index] = toChatMessage(message);
+      }
+      current.lastMessage = message.content;
+      save();
+      if (route()[1] === current.id) render();
+    }
+  } catch {
+    waiting.pending = false;
+    waiting.failed = true;
+    toast('메시지를 보낼 수 없어요.');
+    render();
+  }
 }
 
 async function submitListing(form) {
@@ -470,7 +515,7 @@ function renderChat(id) {
   }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
   <div class="chat-content">${desktopRoom?`<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a><span class="avatar">${escapeHtml((desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자').slice(0,1))}</span><div><h2>${escapeHtml(desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자')}</h2><small>${product.type==='auction'?'낙찰 거래 전용 대화방':'상품 문의'}</small></div></div>
   <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${product.status==='sold'?'거래 확정':'판매 중'} ›</span></a>
-  <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''}">${messageBody(message.text)}<time>${timeLabel(message.time)}</time></div>`).join('')}</div>
+  <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''} ${message.pending?'pending':''} ${message.failed?'failed':''}">${messageBody(message.text)}<time>${message.pending?'보내는 중':message.failed?'전송 실패':timeLabel(message.time)}</time></div>`).join('')}</div>
   <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><button class="emoticon-toggle" type="button" data-action="toggle-emoticons" aria-label="이모티콘" aria-expanded="${emoticonTrayOpen}" aria-controls="emoticon-tray"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg></button><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off"><button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>${emoticonTray(emoticonTrayOpen)}
   ${desktopRoom.remote ? '' : `<div class="demo-chat-note"><span>샘플 대화 · 현재 ${view==='buyer'?'구매자':'판매자'} 화면</span><button data-action="switch-chat" data-id="${desktopRoom.id}">${view==='buyer'?'판매자':'구매자'} 화면으로 체험</button></div>`}`:emptyState('새로운 거래의 시작','상품을 고르고 판매자와 이야기를 나눠보세요.')}</div></section>`;
   const messages = document.querySelector('#messages');
@@ -620,10 +665,9 @@ function connectLiveBids() {
         void loadRemoteChats();
       }
       if (event.type === 'CHAT_MESSAGE') {
-        // loadRemoteChats rebuilds the room objects and then refreshes the active
-        // room's messages. Running both refreshes in parallel used to update an
-        // old room object, which made the message appear only after the next send.
-        void loadRemoteChats();
+        // The event already carries the saved message, so it is added to the room
+        // directly. Only an unknown room (a brand-new chat) reloads the room list.
+        if (!event.message || !addRemoteMessage(event.message)) void loadRemoteChats();
       }
     }
     catch { /* Ignore malformed events. */ }

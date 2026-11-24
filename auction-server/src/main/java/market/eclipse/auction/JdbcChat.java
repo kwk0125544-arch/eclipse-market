@@ -12,7 +12,7 @@ final class JdbcChat {
     private Connection connect() throws SQLException {
         if (url == null || url.isBlank() || user == null || user.isBlank() || password == null || password.isBlank())
             throw new SQLException("Database not configured");
-        return DriverManager.getConnection(url, user, password);
+        return Db.connect();
     }
 
     private static UUID userId(String text) {

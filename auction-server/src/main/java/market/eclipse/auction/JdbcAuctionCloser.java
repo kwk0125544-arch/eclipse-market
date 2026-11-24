@@ -30,7 +30,7 @@ final class JdbcAuctionCloser {
 
     /** Runs on the scheduler thread; must never throw or the scheduler stops repeating it. */
     void closeDue() {
-        try (Connection connection = DriverManager.getConnection(url, user, password)) {
+        try (Connection connection = Db.connect()) {
             List<Long> due = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
                     "select product_id from public.auctions where status='OPEN' and ends_at<=? "

@@ -24,7 +24,7 @@ final class JdbcBidding {
         catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid bidder"); }
         if (auctionId <= 0 || amount < 1000) return reject(requestId, "Invalid bid");
 
-        try (Connection connection = DriverManager.getConnection(url, user, password)) {
+        try (Connection connection = Db.connect()) {
             connection.setAutoCommit(false);
             try {
                 Map<String, Object> result = placeLocked(connection, auctionId, bidder, amount, requestId);
