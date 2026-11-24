@@ -90,7 +90,7 @@ final class JdbcTrades {
         try { member = UUID.fromString(userText); }
         catch (IllegalArgumentException invalid) { return failed(result, "Invalid user"); }
         String sql = "select p.id,p.seller_id,p.sale_type,p.title,p.description,p.category,p.condition_grade,"
-                + "p.price,p.image_path,p.status,p.created_at,s.nickname,a.start_price,a.current_price,"
+                + "p.price,p.image_path,p.status,p.view_count,p.created_at,s.nickname,a.start_price,a.current_price,"
                 + "a.buy_now_price,a.bid_increment,a.ends_at,a.status as auction_status,a.version,"
                 + "coalesce(a.winner_id=?,false) as is_buyer "
                 + "from public.products p join public.auctions a on a.product_id=p.id "
@@ -135,6 +135,7 @@ final class JdbcTrades {
         product.put("price", row.getLong("price"));
         product.put("image_path", row.getString("image_path"));
         product.put("status", row.getString("status"));
+        product.put("view_count", row.getLong("view_count"));
         product.put("created_at", row.getTimestamp("created_at").toInstant().toString());
         Map<String, Object> profile = new HashMap<>();
         profile.put("nickname", row.getString("nickname"));

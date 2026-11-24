@@ -48,6 +48,7 @@ create table if not exists public.products (
   price numeric(12, 0) not null check (price >= 0),
   image_path text,
   status varchar(20) not null default 'OPEN' check (status in ('OPEN', 'SOLD', 'CANCELLED')),
+  view_count bigint not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

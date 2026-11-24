@@ -74,9 +74,10 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
     {"type":"CHAT_MESSAGE","message":{"id":31,"room_id":7,"sender_id":"...","content":"...","created_at":"..."},"memberIds":["...","..."]}
     {"type":"CHAT_ROOM_CREATED","roomId":7,"memberIds":["판매자 ID"]}
     {"type":"FAVORITE_COUNT","productId":12,"count":3}
+    {"type":"VIEW_COUNT","productId":12,"count":41}
     {"type":"LIKED_AUCTION_ENDING","auctionId":12,"title":"...","endsAt":"...","memberIds":["..."]}
 
-웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 5개를 재사용하고(`Db`), 채널용 연결 1개를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다.
+웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.
 
 ## 찜
 
@@ -84,6 +85,14 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - `FAVORITE_SUMMARY`: `requestId`, `userId`(로그아웃 상태면 빈 문자열). 응답 `FAVORITES`: 상품별 찜 수 `counts`와 내가 찜한 상품 번호 `mine`.
 - 브라우저는 RLS 때문에 자기 찜만 읽을 수 있으므로, 전체 찜 수는 Java 서버가 셉니다. 웹 서버 API: `GET /api/favorites`, `POST /api/favorites/:productId`.
 - Java 타이머가 5초마다 1분 안에 끝나는 `OPEN` 경매 중 찜한 사람이 있는 경매를 찾아 `LIKED_AUCTION_ENDING`을 한 번 보냅니다.
+
+## 조회수
+
+- `PRODUCT_VIEW`: `requestId`, `productId`, `viewer`(로그인했으면 `user:계정ID`, 아니면 `visitor:브라우저ID`), `userId`(로그아웃 상태면 빈 문자열).
+- 응답 `VIEW_COUNTED`: `productId`, `count`, `counted`(이번 요청으로 올랐는지). 실패하면 `VIEW_REJECTED`와 `message`(`Product not found` 등)를 돌려줍니다.
+- 같은 사람은 같은 상품에 30분에 한 번만 셉니다. 판매자가 자기 상품을 보는 건 세지 않습니다. DB에서 `view_count = view_count + 1`로 올리므로 여러 명이 동시에 봐도 빠지지 않습니다.
+- 조회수가 오르면 `VIEW_COUNT`를 모든 서버로 보냅니다. 웹 서버 API: `POST /api/products/:productId/view` (본문 `{"visitorId":"..."}`).
+- `products.view_count` 칸은 `database/view_count.sql`로 추가합니다. 사용자가 Supabase로 직접 상품을 수정해도 조회수는 바뀌지 않게 막았습니다.
 
 ## 즉시구매와 종료된 상품 조회
 

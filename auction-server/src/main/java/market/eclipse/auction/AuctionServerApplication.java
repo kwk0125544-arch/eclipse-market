@@ -18,6 +18,7 @@ public final class AuctionServerApplication {
     private static final JdbcChat PERSISTENT_CHAT = new JdbcChat(AuctionServerApplication::publish);
     private static final JdbcTrades TRADES = new JdbcTrades(AuctionServerApplication::publish);
     private static final JdbcFavorites FAVORITES = new JdbcFavorites(AuctionServerApplication::publish);
+    private static final JdbcViews VIEWS = new JdbcViews(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
@@ -107,6 +108,8 @@ public final class AuctionServerApplication {
                         case "FAVORITE_TOGGLE" -> FAVORITES.toggle(command.path("productId").asLong(),
                                 command.path("userId").asText(""), requestId);
                         case "FAVORITE_SUMMARY" -> FAVORITES.summary(command.path("userId").asText(""), requestId);
+                        case "PRODUCT_VIEW" -> VIEWS.view(command.path("productId").asLong(),
+                                command.path("viewer").asText(""), command.path("userId").asText(""), requestId);
                         default -> error("ERROR", requestId, "Unsupported command");
                     };
                 } catch (Exception invalid) {

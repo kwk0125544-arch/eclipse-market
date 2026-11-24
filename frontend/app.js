@@ -109,7 +109,7 @@ function fromApiProduct(row) {
     createdAt: new Date(row.created_at).getTime(),
     endsAt: auctionData?.ends_at ? new Date(auctionData.ends_at).getTime() : null,
     bids: [], count: Number(auctionData?.version ?? 0), version: Number(auctionData?.version ?? 0),
-    views: 0, likes: 0, antiSniping: true,
+    views: Number(row.view_count || 0), likes: 0, antiSniping: true,
     buyer: row.is_buyer ? '나' : null
   };
 }
@@ -436,6 +436,26 @@ function navigate(hash) {
 function categoryButtons() {
   return categories.map(([name,symbol]) => `<button class="category ${selectedCategory===name?'selected':''}" data-action="category" data-category="${name}" aria-pressed="${selectedCategory===name}"><span class="category-icon">${icon(symbol)}</span>${name}</button>`).join('');
 }
+// 조회수: counted once each time someone opens a product page (the server ignores repeats for 30 minutes).
+let pendingView = route()[0] === 'product' ? route()[1] : null;
+function visitorId() {
+  let id = localStorage.getItem('eclipse-visitor');
+  if (!id) { id = crypto.randomUUID(); localStorage.setItem('eclipse-visitor', id); }
+  return id;
+}
+function showViews(product) {
+  document.querySelectorAll('[data-view-count]').forEach(count => {
+    if (count.dataset.viewCount === String(product.id)) count.textContent = product.views;
+  });
+}
+function recordView(product) {
+  if (!product.remote) { product.views += 1; save(); showViews(product); return; } // 체험용: this browser only.
+  fetch(`/api/products/${product.databaseId}/view`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ visitorId: visitorId() }) })
+    .then(response => response.ok ? response.json() : null)
+    .then(result => { if (result) { product.views = Number(result.count); showViews(product); } })
+    .catch(() => {});
+}
 function updateLikeUI(id) {
   const liked = isLiked(id);
   const product = getProduct(id);
@@ -516,7 +536,7 @@ function renderDetail(id) {
   const minimum = (product.remote ? product.version > 0 : product.bids.length)
     ? product.price + product.increment : product.startPrice;
   app.innerHTML = `<div class="breadcrumb"><a href="#/">홈</a><span>›</span><span>${product.category}</span><span>›</span><span>${auction?'실시간 경매':'중고거래'}</span></div>
-  <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 ${product.views} · 찜 <span data-like-count="${product.id}">${likeCount(product)}</span></span></div></div>
+  <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 <span data-view-count="${product.id}">${product.views}</span> · 찜 <span data-like-count="${product.id}">${likeCount(product)}</span></span></div></div>
   <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span>${product.remote?'':'<span class="tag demo">체험용</span>'}</div><h1>${escapeHtml(product.title)}</h1>${product.remote?'':'<p class="notice-inline demo-notice">체험용 예시 상품이에요. 입찰, 즉시구매, 찜은 이 브라우저에서만 흉내 내고 실제로 저장되지 않아요.</p>'}
   <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div><span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span></div>
   <div class="price-caption">${closed?(product.status==='sold'?'거래 확정 금액':'마지막 입찰가'):auction?'현재 최고 입찰가':'판매 가격'}</div><div class="detail-price">${money(product.price)}<small>원</small></div>
@@ -601,7 +621,12 @@ function render() {
   const [page,id] = route();
   const draft = chatDraft();
   app.classList.remove('chat-page');
-  if (page==='product') renderDetail(id);
+  if (page==='product') {
+    renderDetail(id);
+    const product = getProduct(id);
+    // Real products may still be loading; count the view once they are on screen.
+    if (product && pendingView === id) { pendingView = null; recordView(product); }
+  }
   else if (page==='chat') renderChat(id);
   else if (page==='sell') renderSell();
   else if (page==='my') renderMy();
@@ -703,6 +728,10 @@ function connectLiveBids() {
       const event = JSON.parse(message.data);
       if (event.type === 'BID_ACCEPTED') applyBidEvent(event);
       if (event.type === 'CHAT_ROOM_CREATED') void loadRemoteChats();
+      if (event.type === 'VIEW_COUNT') {
+        const product = state.products.find(item => item.remote && item.databaseId === Number(event.productId));
+        if (product) { product.views = Number(event.count); showViews(product); }
+      }
       if (event.type === 'FAVORITE_COUNT') {
         const product = state.products.find(item => item.remote && item.databaseId === Number(event.productId));
         if (product) { product.likes = Number(event.count); updateLikeUI(product.id); }
@@ -956,6 +985,7 @@ window.addEventListener('hashchange',()=>{
   const page=route()[0];
   if(page!=='search') {searchQuery='';document.querySelector('#search').value='';}
   if(['','market','auction'].includes(page)) {selectedCategory='전체';shownCount=10;}
+  pendingView = page === 'product' ? route()[1] : null;
   dialog.close();render();window.scrollTo(0,0);
   if (page === 'chat' && signedInUser) void loadRemoteChats();
 });

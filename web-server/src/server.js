@@ -166,7 +166,7 @@ app.get('/api/products', async (_request, response) => {
     .from('products')
     .select(`
       id, seller_id, sale_type, title, description, category, condition_grade,
-      price, image_path, status, created_at,
+      price, image_path, status, view_count, created_at,
       profiles!products_seller_id_fkey(nickname),
       auctions(start_price, current_price, buy_now_price, bid_increment, ends_at, status, version)
     `)
@@ -376,6 +376,25 @@ app.post('/api/favorites/:productId', async (request, response) => {
   }
 });
 
+// 조회수: counted by the Java server, once per person per product every 30 minutes.
+app.post('/api/products/:productId/view', async (request, response) => {
+  const productId = Number(request.params.productId);
+  if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
+  const visitorId = String(request.body?.visitorId || '');
+  if (!/^[\w-]{8,64}$/.test(visitorId)) return response.sendStatus(400);
+  const token = readAccessToken(request);
+  const user = token && supabase ? await userFromToken(token).catch(() => null) : null;
+  try {
+    const result = await requestAuctionServer({ type: 'PRODUCT_VIEW', requestId: randomUUID(), productId,
+      viewer: user ? `user:${user.id}` : `visitor:${visitorId}`, userId: user?.id || '' });
+    if (result.type !== 'VIEW_COUNTED') return response.status(result.message === 'Product not found' ? 404 : 503)
+      .json({ error: '조회수를 저장하지 못했어요.' });
+    return response.json({ productId: result.productId, count: result.count, counted: result.counted });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+});
+
 app.post('/api/chat/rooms', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -560,7 +579,7 @@ webSockets.on('connection', (socket, request) => {
 // Events the Java server pushes on its own (not replies to a request), routed to the right browsers.
 // They may come from either team member's server: Java shares them through the database channel.
 function routeAuctionEvent(event) {
-  if (event.type === 'BID_ACCEPTED' || event.type === 'FAVORITE_COUNT') {
+  if (event.type === 'BID_ACCEPTED' || event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT') {
     const message = JSON.stringify(event);
     for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
   }
