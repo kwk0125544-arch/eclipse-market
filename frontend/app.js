@@ -351,6 +351,20 @@ function navigate(hash) {
 function categoryButtons() {
   return categories.map(([name,symbol]) => `<button class="category ${selectedCategory===name?'selected':''}" data-action="category" data-category="${name}" aria-pressed="${selectedCategory===name}"><span class="category-icon">${icon(symbol)}</span>${name}</button>`).join('');
 }
+function updateLikeUI(id) {
+  const liked = state.likes.includes(id);
+  const product = getProduct(id);
+  document.querySelectorAll('[data-action="like"]').forEach(button => {
+    if (button.dataset.id !== String(id)) return;
+    button.classList.toggle('liked', liked);
+    button.setAttribute('aria-pressed', String(liked));
+    const title = button.classList.contains('like-button') && product ? `${product.title} ` : '';
+    button.setAttribute('aria-label', `${title}${liked ? '찜 해제' : '찜하기'}`);
+  });
+  document.querySelectorAll('[data-like-count]').forEach(count => {
+    if (count.dataset.likeCount === String(id)) count.textContent = (product?.likes || 0) + (liked ? 1 : 0);
+  });
+}
 function card(product) {
   const auction = product.type === 'auction';
   const liked = state.likes.includes(product.id);
@@ -362,7 +376,7 @@ function card(product) {
       ${auction?`<div class="time-ribbon"><span>${icon('clock')} ${product.status==='open'?'마감까지':'종료된 경매'}</span><b data-timer="${product.id}">${remaining(product)}</b></div>`:''}
     </div><div class="card-content"><h3 class="card-title">${escapeHtml(product.title)}</h3>
     <div class="price">${auction?'<small>현재가</small>':''}${money(product.price)}<span class="unit">원</span></div>
-    <div class="card-meta"><span class="delivery">${auction?`${icon('hammer')} 입찰 ${product.count||product.bids.length}회`:`${icon('truck')} 택배 거래`}</span><span>${icon('heart')} ${product.likes+(liked?1:0)}</span></div></div></a>
+    <div class="card-meta"><span class="delivery">${auction?`${icon('hammer')} 입찰 ${product.count||product.bids.length}회`:`${icon('truck')} 택배 거래`}</span><span>${icon('heart')} <span data-like-count="${product.id}">${product.likes+(liked?1:0)}</span></span></div></div></a>
     <button class="like-button ${liked?'liked':''}" data-action="like" data-id="${product.id}" aria-label="${escapeHtml(product.title)} ${liked?'찜 해제':'찜하기'}" aria-pressed="${liked}">${icon('heart')}</button>
   </article>`;
 }
@@ -417,7 +431,7 @@ function renderDetail(id) {
   const minimum = (product.remote ? product.version > 0 : product.bids.length)
     ? product.price + product.increment : product.startPrice;
   app.innerHTML = `<div class="breadcrumb"><a href="#/">홈</a><span>›</span><span>${product.category}</span><span>›</span><span>${auction?'실시간 경매':'중고거래'}</span></div>
-  <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 ${product.views} · 찜 ${product.likes}</span></div></div>
+  <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 ${product.views} · 찜 <span data-like-count="${product.id}">${product.likes+(state.likes.includes(product.id)?1:0)}</span></span></div></div>
   <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span></div><h1>${escapeHtml(product.title)}</h1>
   <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div><span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span></div>
   <div class="price-caption">${closed?(product.status==='sold'?'거래 확정 금액':'마지막 입찰가'):auction?'현재 최고 입찰가':'판매 가격'}</div><div class="detail-price">${money(product.price)}<small>원</small></div>
@@ -426,7 +440,7 @@ function renderDetail(id) {
   ${closed?`<div class="success-box">${product.status==='sold'?`${eligible?'거래가 확정되었어요.':'다른 구매자와 거래가 확정되었어요.'}<br>${eligible?'전용 채팅방에서 배송과 거래 일정을 이야기하세요.':'다른 경매 상품을 둘러보세요.'}`:'입찰 없이 경매가 마감되었어요.'}</div>${product.status==='sold'&&eligible?`<button class="btn primary" data-action="chat" data-id="${id}">거래 채팅방으로 이동 ${icon('arrow')}</button>`:`<a class="btn" href="#/auction">다른 경매 둘러보기</a>`}`:
   own?'<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>':
   auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" max="${product.buyNow}" step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts"><button type="button" data-action="increment" data-amount="5000">+5,000원</button><button type="button" data-action="increment" data-amount="10000">+10,000원</button><button type="button" data-action="increment" data-amount="50000">+50,000원</button></div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button><button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
-  `<div class="action-row"><button class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
+  `<div class="action-row"><button class="btn heart-btn ${state.likes.includes(id)?'liked':''}" data-action="like" data-id="${id}" aria-label="${state.likes.includes(id)?'찜 해제':'찜하기'}" aria-pressed="${state.likes.includes(id)}">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
   ${auction&&!closed&&!product.remote?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
   <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div><div class="panel"><h2>${auction?`입찰 내역 <span class="tag red">${product.count||product.bids.length}</span>`:'거래 안내'}</h2>${auction?bidsTable(product):'<p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p>'}</div></section>`;
 }
@@ -730,7 +744,9 @@ document.addEventListener('click',event=>{
   }
   if(action==='like') {
     state.likes=state.likes.includes(id)?state.likes.filter(value=>value!==id):[...state.likes,id];
-    save();render();toast(state.likes.includes(id)?'찜한 상품에 담았어요.':'찜한 상품에서 해제했어요.');
+    save();
+    if(route()[0]==='likes') render(); else updateLikeUI(id);
+    toast(state.likes.includes(id)?'찜한 상품에 담았어요.':'찜한 상품에서 해제했어요.');
   }
   if(action==='category') {
     selectedCategory=button.dataset.category;shownCount=10;dialog.close();

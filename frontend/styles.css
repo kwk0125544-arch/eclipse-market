@@ -17,3 +17,4 @@
 svg.emoticon-art{display:block;width:100%;height:auto;stroke:none;fill:none}
 .message .emoticon-message{width:112px}
 @media(max-width:720px){.emoticon-tray{grid-template-columns:minmax(0,1fr);max-height:170px;overflow-y:auto;padding:8px 14px 10px}.message .emoticon-message{width:84px}}
+.heart-btn.liked{color:var(--red);border-color:#f6c7c9;background:var(--red-soft)}.heart-btn.liked svg{fill:var(--red);stroke:var(--red)}
