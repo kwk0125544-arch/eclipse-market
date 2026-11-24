@@ -17,11 +17,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Opening a new connection to Supabase takes about 0.1s (network + TLS + login),
  * which used to be paid on every bid, chat message and timer check.
  * The free Supabase database accepts only 15 connections in total (shared by
- * every team member's server), so this server never holds more than 5: extra
- * requests wait for a free connection instead of being refused.
+ * every team member's server), so this server never holds more than 4 here, plus
+ * the 2 EventBus keeps for itself: extra requests wait for a free connection
+ * instead of being refused.
  */
 final class Db {
-    private static final int MAX_CONNECTIONS = 5;
+    private static final int MAX_CONNECTIONS = 4;
     private static final Semaphore FREE = new Semaphore(MAX_CONNECTIONS, true);
     private static final long CHECK_AFTER_MS = 30_000;
     private static final BlockingDeque<Idle> IDLE = new LinkedBlockingDeque<>();
