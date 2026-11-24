@@ -459,7 +459,7 @@ function card(product) {
   return `<article class="card">
     <a href="#/product/${product.id}" aria-label="${escapeHtml(product.title)} 상세 보기"><div class="card-photo">
       <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}" loading="lazy">
-      ${label?`<span class="photo-tag ${auction?'auction':''}">${label}</span>`:''}
+      ${label||!product.remote?`<div class="photo-tags">${label?`<span class="photo-tag ${auction?'auction':''}">${label}</span>`:''}${product.remote?'':'<span class="photo-tag demo">체험용</span>'}</div>`:''}
       ${auction?`<div class="time-ribbon"><span>${icon('clock')} ${product.status==='open'?'마감까지':'종료된 경매'}</span><b data-timer="${product.id}">${remaining(product)}</b></div>`:''}
     </div><div class="card-content"><h3 class="card-title">${escapeHtml(product.title)}</h3>
     <div class="price">${auction?'<small>현재가</small>':''}${money(product.price)}<span class="unit">원</span></div>
@@ -519,7 +519,7 @@ function renderDetail(id) {
     ? product.price + product.increment : product.startPrice;
   app.innerHTML = `<div class="breadcrumb"><a href="#/">홈</a><span>›</span><span>${product.category}</span><span>›</span><span>${auction?'실시간 경매':'중고거래'}</span></div>
   <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 ${product.views} · 찜 <span data-like-count="${product.id}">${likeCount(product)}</span></span></div></div>
-  <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span></div><h1>${escapeHtml(product.title)}</h1>
+  <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span>${product.remote?'':'<span class="tag demo">체험용</span>'}</div><h1>${escapeHtml(product.title)}</h1>${product.remote?'':'<p class="notice-inline demo-notice">체험용 예시 상품이에요. 입찰, 즉시구매, 찜은 이 브라우저에서만 흉내 내고 실제로 저장되지 않아요.</p>'}
   <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div><span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span></div>
   <div class="price-caption">${closed?(product.status==='sold'?'거래 확정 금액':'마지막 입찰가'):auction?'현재 최고 입찰가':'판매 가격'}</div><div class="detail-price">${money(product.price)}<small>원</small></div>
   ${auction?`<div class="auction-clock"><span>${icon('clock')} ${closed?'경매가 종료되었어요':'경매 마감까지'}</span><b data-timer="${id}">${remaining(product)}</b></div>`:''}
@@ -541,7 +541,11 @@ function ensureChat(product) {
   return room;
 }
 function renderChat(id) {
-  const chats = signedInUser ? state.chats.filter(chat => chat.remote) : state.chats.filter(chat => !chat.remote);
+  if (!signedInUser) {
+    app.innerHTML = `<section class="page-title"><h1>채팅</h1></section><div class="empty">${icon('chat')}<h3>로그인이 필요해요</h3><p>채팅은 로그인한 뒤에 이용할 수 있어요.</p><button class="btn primary" type="button" data-action="auth-login">로그인</button></div>`;
+    return;
+  }
+  const chats = state.chats.filter(chat => chat.remote);
   let room = chats.find(chat=>chat.id===id);
   const mobileList = !id;
   const desktopRoom = room || (mobileList ? chats[0] : null);
@@ -608,7 +612,7 @@ function render() {
   const nav=page==='auction'?'auction':page==='market'?'sale':'all';
   document.querySelectorAll('[data-nav]').forEach(link=>link.classList.toggle('active',link.dataset.nav===nav));
   document.querySelectorAll('.mobile-nav a').forEach(link=>link.classList.toggle('active',link.hash===`#/${page||''}`));
-  document.querySelector('#chat-count').style.display=state.chats.some(chat => signedInUser ? chat.remote : !chat.remote)?'block':'none';
+  document.querySelector('#chat-count').style.display=signedInUser && state.chats.some(chat => chat.remote)?'block':'none';
 }
 function finishAuction(product,buyer,price) {
   if(product.status!=='open') return false;
@@ -635,6 +639,7 @@ function settleExpired() {
 }
 function placeBid(id,amount,name) {
   const product=getProduct(id);
+  if (name==='나' && !requireLogin('입찰하려면 먼저 로그인해 주세요.')) return;
   if (product?.remote) { void placeRemoteBid(product, amount); return; }
   settleExpired();
   if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');render();return;}
@@ -649,7 +654,7 @@ function placeBid(id,amount,name) {
   let extended=false;
   if(product.antiSniping&&product.endsAt-Date.now()<=3000) {product.endsAt=Date.now()+10000;extended=true;}
   save();render();
-  toast(extended?'입찰이 반영되고 마감 시간이 10초 연장되었어요.':name==='나'?'최고가 입찰에 성공했어요.':'다른 사용자의 입찰이 반영되었어요.');
+  toast(extended?'[체험용] 입찰이 반영되고 마감 시간이 10초 연장되었어요.':name==='나'?'[체험용] 입찰이 반영됐어요. 실제로 저장되지는 않아요.':'[체험용] 다른 사용자의 입찰이 반영되었어요.');
 }
 async function placeRemoteBid(product, amount) {
   if (!signedInUser) { showAuthForm('login', '입찰하려면 먼저 로그인해 주세요.'); return; }
@@ -741,13 +746,13 @@ connectLiveBids();
 function showBuyModal(id) {
   const product=getProduct(id);
   if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');return;}
-  if(product.remote && !signedInUser) {showAuthForm('login','즉시구매하려면 먼저 로그인해 주세요.');return;}
+  if(!requireLogin('즉시구매하려면 먼저 로그인해 주세요.')) return;
   if(product.seller==='나') {toast('내 상품은 구매할 수 없어요.');return;}
   if(product.remote) {
     openModal(`${modalHeading('이 가격으로 바로 구매할까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 바로 끝나고 판매자와 거래 채팅방이 열려요.</p><p class="note">결제는 앱에서 이뤄지지 않아요. 채팅에서 판매자와 거래 방법을 정해 주세요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정</button></div>`);
     return;
   }
-  openModal(`${modalHeading('이 가격으로 바로 만나볼까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 종료되고 판매자와 1:1 거래 채팅방이 열려요.</p><p class="note">샘플 거래 체험입니다. 실제 결제는 발생하지 않아요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정 체험</button></div>`);
+  openModal(`${modalHeading('이 가격으로 바로 만나볼까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 종료되고 판매자와 1:1 거래 채팅방이 열려요.</p><p class="note">체험용 상품이에요. 실제로 구매되거나 결제되지 않아요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정 체험</button></div>`);
 }
 async function buyRemoteNow(product, button) {
   button.disabled = true;
@@ -773,10 +778,19 @@ async function buyRemoteNow(product, button) {
   } catch { toast('경매 서버에 연결할 수 없어요.'); }
   finally { if (button.isConnected) button.disabled = false; }
 }
+// Every action that acts as a user (찜, 채팅, 입찰, 구매) needs a signed-in account,
+// on 체험용 products too, the same as on real ones.
+function requireLogin(message) {
+  if (signedInUser) return true;
+  showAuthForm('login', message);
+  return false;
+}
+
 async function goChat(id) {
   const product=getProduct(id);
   if(!product) return;
-  if (signedInUser && !product.remote) { toast('샘플 상품이에요. 실제 상품에서 채팅을 시작해 주세요.'); return; }
+  if (!requireLogin('채팅하려면 먼저 로그인해 주세요.')) return;
+  if (!product.remote) { toast('체험용 상품은 채팅할 수 없어요. 실제 상품에서 채팅을 시작해 주세요.'); return; }
   if (product.remote) {
     if (!signedInUser) { showAuthForm('login', '채팅하려면 먼저 로그인해 주세요.'); return; }
     if (product.type === 'auction') {
@@ -837,6 +851,7 @@ document.addEventListener('click',event=>{
       .finally(() => { button.disabled = false; });
   }
   if(action==='like') {
+    if(!requireLogin('찜하려면 먼저 로그인해 주세요.')) return;
     const likedProduct=getProduct(id);
     if(likedProduct?.remote) { void toggleRemoteLike(likedProduct); return; }
     state.likes=state.likes.includes(id)?state.likes.filter(value=>value!==id):[...state.likes,id];
