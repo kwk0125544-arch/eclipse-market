@@ -436,7 +436,7 @@ function navigate(hash) {
 function categoryButtons() {
   return categories.map(([name,symbol]) => `<button class="category ${selectedCategory===name?'selected':''}" data-action="category" data-category="${name}" aria-pressed="${selectedCategory===name}"><span class="category-icon">${icon(symbol)}</span>${name}</button>`).join('');
 }
-// 조회수: counted once each time someone opens a product page (the server ignores repeats for 30 minutes).
+// 조회수: counted once each time someone opens a product page (the server ignores repeats for 24 hours).
 let pendingView = route()[0] === 'product' ? route()[1] : null;
 function visitorId() {
   let id = localStorage.getItem('eclipse-visitor');

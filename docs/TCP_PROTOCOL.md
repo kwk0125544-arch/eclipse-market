@@ -90,9 +90,11 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 
 - `PRODUCT_VIEW`: `requestId`, `productId`, `viewer`(로그인했으면 `user:계정ID`, 아니면 `visitor:브라우저ID`), `userId`(로그아웃 상태면 빈 문자열).
 - 응답 `VIEW_COUNTED`: `productId`, `count`, `counted`(이번 요청으로 올랐는지). 실패하면 `VIEW_REJECTED`와 `message`(`Product not found` 등)를 돌려줍니다.
-- 같은 사람은 같은 상품에 30분에 한 번만 셉니다. 판매자가 자기 상품을 보는 건 세지 않습니다. DB에서 `view_count = view_count + 1`로 올리므로 여러 명이 동시에 봐도 빠지지 않습니다.
+- 같은 사람은 같은 상품에 24시간에 한 번만 셉니다. 판매자가 자기 상품을 보는 건 세지 않습니다.
+- 누가 언제 세어졌는지는 `product_views` 표(상품 번호 + 보는 사람이 기본 키)에 남깁니다. 서버 메모리가 아니라 DB에 있으므로 서버를 다시 켜도, 두 팀원의 서버가 나뉘어 있어도 같은 기준으로 셉니다.
+- 기록 남기기와 조회수 올리기를 SQL 한 문장으로 처리합니다. 같은 사람이 동시에 두 번 요청해도 기본 키 때문에 두 번째 요청은 첫 번째가 끝날 때까지 기다렸다가 기록이 이미 있는 걸 보고 세지 않습니다. 조회수는 `view_count = view_count + 1`로 올리므로 여러 명이 동시에 봐도 빠지지 않습니다.
 - 조회수가 오르면 `VIEW_COUNT`를 모든 서버로 보냅니다. 웹 서버 API: `POST /api/products/:productId/view` (본문 `{"visitorId":"..."}`).
-- `products.view_count` 칸은 `database/view_count.sql`로 추가합니다. 사용자가 Supabase로 직접 상품을 수정해도 조회수는 바뀌지 않게 막았습니다.
+- `products.view_count` 칸과 `product_views` 표는 `database/view_count.sql`로 추가합니다. 브라우저는 `product_views`를 읽을 수 없습니다. 사용자가 Supabase로 직접 상품을 수정해도 조회수는 바뀌지 않게 막았습니다.
 
 ## 즉시구매와 종료된 상품 조회
 

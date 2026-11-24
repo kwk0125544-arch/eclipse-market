@@ -376,7 +376,7 @@ app.post('/api/favorites/:productId', async (request, response) => {
   }
 });
 
-// 조회수: counted by the Java server, once per person per product every 30 minutes.
+// 조회수: counted by the Java server, once per person per product every 24 hours.
 app.post('/api/products/:productId/view', async (request, response) => {
   const productId = Number(request.params.productId);
   if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
