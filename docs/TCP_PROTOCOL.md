@@ -64,9 +64,26 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 
 웹 서버는 `AUCTION_CLOSED`를 모든 브라우저에 보내되 사용자 ID는 빼고 `youWon`/`youSold`만 붙입니다. `PRIVATE_CHAT_CREATED`는 두 멤버의 브라우저에만 `roomId`와 `role`(`buyer`/`seller`)로 보냅니다. 서버가 꺼져 있던 동안 마감 시간이 지난 경매는 다시 켜졌을 때 바로 마감됩니다.
 
-## 예정된 메시지
+## 서버끼리 이벤트 공유 (DB 알림 채널)
 
-- 즉시구매(`BUY_NOW`)로 경매를 바로 종료하는 명령
+팀원마다 자기 컴퓨터에서 Java 서버와 웹 서버를 따로 실행하므로, 한 서버에서 생긴 이벤트는 그 서버에 붙은 브라우저에만 갔습니다. 이제 Java 서버는 이벤트를 바로 구독 연결로 보내지 않고 PostgreSQL 채널 `eclipse_events`에 `pg_notify`로 보냅니다. 모든 Java 서버가 시작할 때 이 채널을 `LISTEN`하고(`EventBus`), 들은 이벤트를 자기 구독 연결(웹 서버)로 넘깁니다. 그래서 어느 컴퓨터에서 처리했든 모든 브라우저가 받습니다. 채널 연결이 끊기면 3초 뒤 다시 연결하고, 그동안은 자기 웹 서버에만 보냅니다.
+
+채널로 공유하는 이벤트:
+
+    {"type":"BID_ACCEPTED","auctionId":12,"currentPrice":215000,"version":4,"endsAt":"...","extended":false}
+    {"type":"CHAT_MESSAGE","message":{"id":31,"room_id":7,"sender_id":"...","content":"...","created_at":"..."},"memberIds":["...","..."]}
+    {"type":"CHAT_ROOM_CREATED","roomId":7,"memberIds":["판매자 ID"]}
+    {"type":"FAVORITE_COUNT","productId":12,"count":3}
+    {"type":"LIKED_AUCTION_ENDING","auctionId":12,"title":"...","endsAt":"...","memberIds":["..."]}
+
+웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 5개를 재사용하고(`Db`), 채널용 연결 1개를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다.
+
+## 찜
+
+- `FAVORITE_TOGGLE`: `requestId`, `productId`, `userId`. 찜이 없으면 추가하고 있으면 지웁니다. 응답 `FAVORITE_UPDATED`: `productId`, `liked`, `count`. 커밋 후 `FAVORITE_COUNT`를 모든 서버로 보냅니다.
+- `FAVORITE_SUMMARY`: `requestId`, `userId`(로그아웃 상태면 빈 문자열). 응답 `FAVORITES`: 상품별 찜 수 `counts`와 내가 찜한 상품 번호 `mine`.
+- 브라우저는 RLS 때문에 자기 찜만 읽을 수 있으므로, 전체 찜 수는 Java 서버가 셉니다. 웹 서버 API: `GET /api/favorites`, `POST /api/favorites/:productId`.
+- Java 타이머가 5초마다 1분 안에 끝나는 `OPEN` 경매 중 찜한 사람이 있는 경매를 찾아 `LIKED_AUCTION_ENDING`을 한 번 보냅니다.
 
 ## 즉시구매와 종료된 상품 조회
 

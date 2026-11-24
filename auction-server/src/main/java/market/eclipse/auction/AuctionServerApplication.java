@@ -12,9 +12,12 @@ import java.util.concurrent.*;
 public final class AuctionServerApplication {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Map<Long, Auction> AUCTIONS = new ConcurrentHashMap<>();
-    private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding();
-    private static final JdbcChat PERSISTENT_CHAT = new JdbcChat();
+    /** Shares events with the other team member's server through the database (see EventBus). */
+    private static final EventBus BUS = new EventBus(AuctionServerApplication::deliverLocally);
+    private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding(AuctionServerApplication::publish);
+    private static final JdbcChat PERSISTENT_CHAT = new JdbcChat(AuctionServerApplication::publish);
     private static final JdbcTrades TRADES = new JdbcTrades(AuctionServerApplication::publish);
+    private static final JdbcFavorites FAVORITES = new JdbcFavorites(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
@@ -24,7 +27,9 @@ public final class AuctionServerApplication {
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
         JdbcAuctionCloser closer = new JdbcAuctionCloser(AuctionServerApplication::publish);
         if (closer.configured()) {
+            BUS.start();
             timer.scheduleWithFixedDelay(closer::closeDue, 1, 1, TimeUnit.SECONDS);
+            timer.scheduleWithFixedDelay(FAVORITES::announceEndingSoon, 2, 5, TimeUnit.SECONDS);
             System.out.println("Auction closer checks for ended auctions every second");
         } else {
             System.err.println("DATABASE_* not set: auctions will not close automatically");
@@ -41,8 +46,13 @@ public final class AuctionServerApplication {
         }
     }
 
-    /** Sends an event to every subscribed connection; a broken connection is dropped. */
+    /** Sends an event to every server's web server (through the database channel). */
     private static void publish(Map<String, Object> event) {
+        BUS.publish(event);
+    }
+
+    /** Sends an event to every web server subscribed to this Java server; a broken connection is dropped. */
+    private static void deliverLocally(Map<String, Object> event) {
         for (Link link : SUBSCRIBERS) {
             try { link.send(event); }
             catch (IOException broken) { SUBSCRIBERS.remove(link); }
@@ -94,6 +104,9 @@ public final class AuctionServerApplication {
                                 command.path("userId").asText(""), requestId);
                         case "CHAT_SEND" -> PERSISTENT_CHAT.send(command.path("roomId").asLong(),
                                 command.path("userId").asText(""), command.path("content").asText(""), requestId);
+                        case "FAVORITE_TOGGLE" -> FAVORITES.toggle(command.path("productId").asLong(),
+                                command.path("userId").asText(""), requestId);
+                        case "FAVORITE_SUMMARY" -> FAVORITES.summary(command.path("userId").asText(""), requestId);
                         default -> error("ERROR", requestId, "Unsupported command");
                     };
                 } catch (Exception invalid) {

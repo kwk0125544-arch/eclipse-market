@@ -5,6 +5,12 @@ import java.util.*;
 
 /** Persists private conversations; the web server authenticates users before forwarding commands. */
 final class JdbcChat {
+    private final java.util.function.Consumer<Map<String, Object>> events;
+
+    JdbcChat(java.util.function.Consumer<Map<String, Object>> events) {
+        this.events = events;
+    }
+
     private final String url = System.getenv("DATABASE_URL");
     private final String user = System.getenv("DATABASE_USER");
     private final String password = System.getenv("DATABASE_PASSWORD");
@@ -85,6 +91,11 @@ final class JdbcChat {
                     }
                 }
                 connection.commit();
+                Map<String, Object> event = new HashMap<>();
+                event.put("type", "CHAT_ROOM_CREATED");
+                event.put("roomId", roomId);
+                event.put("memberIds", List.of(seller.toString()));
+                events.accept(event); // The seller's chat list updates on whichever server they use.
                 Map<String, Object> result = reply("CHAT_ROOM_OPENED", requestId);
                 result.put("roomId", roomId);
                 result.put("sellerId", seller.toString());
@@ -188,6 +199,11 @@ final class JdbcChat {
                     }
                 }
                 connection.commit();
+                Map<String, Object> event = new HashMap<>();
+                event.put("type", "CHAT_MESSAGE");
+                event.put("message", saved);
+                event.put("memberIds", members);
+                events.accept(event); // Both people see it, even on different computers.
                 Map<String, Object> result = reply("CHAT_MESSAGE_SAVED", requestId);
                 result.put("message", saved);
                 result.put("memberIds", members);

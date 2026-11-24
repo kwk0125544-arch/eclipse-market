@@ -3,11 +3,18 @@ package market.eclipse.auction;
 import java.sql.*;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /** Database row locking makes bids safe across Java threads and server restarts. */
 final class JdbcBidding {
+    private final java.util.function.Consumer<Map<String, Object>> events;
+
+    JdbcBidding(java.util.function.Consumer<Map<String, Object>> events) {
+        this.events = events;
+    }
+
     private final String url = System.getenv("DATABASE_URL");
     private final String user = System.getenv("DATABASE_USER");
     private final String password = System.getenv("DATABASE_PASSWORD");
@@ -28,7 +35,14 @@ final class JdbcBidding {
             connection.setAutoCommit(false);
             try {
                 Map<String, Object> result = placeLocked(connection, auctionId, bidder, amount, requestId);
-                if ("BID_ACCEPTED".equals(result.get("type"))) connection.commit();
+                if ("BID_ACCEPTED".equals(result.get("type"))) {
+                    connection.commit();
+                    Map<String, Object> event = new HashMap<>();
+                    event.put("type", "BID_ACCEPTED");
+                    for (String key : List.of("auctionId", "currentPrice", "version", "endsAt", "extended"))
+                        event.put(key, result.get(key));
+                    events.accept(event); // Every server's browsers update the price.
+                }
                 else connection.rollback();
                 return result;
             } catch (Exception error) {

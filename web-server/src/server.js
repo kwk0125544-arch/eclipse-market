@@ -319,10 +319,7 @@ app.post('/api/auctions/:id/bids', async (request, response) => {
     return response.status(result.message === 'Database connection is not configured' ? 503 : 409)
       .json({ error: message, minimum: result.minimum });
   }
-  const event = JSON.stringify({ type: 'BID_ACCEPTED', auctionId: id,
-    currentPrice: result.currentPrice, version: result.version, endsAt: result.endsAt,
-    extended: result.extended });
-  for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(event);
+  // Java announces BID_ACCEPTED to every server (routeAuctionEvent sends it to the browsers).
   return response.status(201).json({ bid: result });
 });
 
@@ -350,6 +347,35 @@ app.post('/api/auctions/:id/buy-now', async (request, response) => {
   return response.status(201).json({ auctionId: result.auctionId, finalPrice: result.finalPrice, roomId: result.roomId });
 });
 
+// Favorites (찜) are saved per account through the Java server, which can count everyone's.
+app.get('/api/favorites', async (request, response) => {
+  const token = readAccessToken(request);
+  const user = token && supabase ? await userFromToken(token).catch(() => null) : null;
+  try {
+    const result = await requestAuctionServer({ type: 'FAVORITE_SUMMARY', requestId: randomUUID(), userId: user?.id || '' });
+    if (result.type !== 'FAVORITES') return response.status(503).json({ error: '찜 정보를 불러올 수 없어요.' });
+    return response.json({ counts: result.counts, mine: result.mine, signedIn: Boolean(user) });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+});
+
+app.post('/api/favorites/:productId', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const productId = Number(request.params.productId);
+  if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
+  try {
+    const result = await requestAuctionServer({ type: 'FAVORITE_TOGGLE', requestId: randomUUID(),
+      productId, userId: user.id });
+    if (result.type !== 'FAVORITE_UPDATED') return response.status(result.message === 'Product not found' ? 404 : 503)
+      .json({ error: '찜을 저장하지 못했어요.' });
+    return response.json({ productId: result.productId, liked: result.liked, count: result.count });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+});
+
 app.post('/api/chat/rooms', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -359,11 +385,8 @@ app.post('/api/chat/rooms', async (request, response) => {
     const result = await requestAuctionServer({ type: 'CHAT_OPEN', requestId: randomUUID(),
       productId, userId: user.id });
     if (result.type !== 'CHAT_ROOM_OPENED') return response.status(409).json({ error: result.message });
-    const { roomId, sellerId } = result;
-    const event = JSON.stringify({ type: 'CHAT_ROOM_CREATED', roomId });
-    for (const client of clients) if (client.readyState === WebSocket.OPEN
-      && client.userId === sellerId) client.send(event);
-    return response.status(201).json({ roomId });
+    // Java announces CHAT_ROOM_CREATED to the seller on every server.
+    return response.status(201).json({ roomId: result.roomId });
   } catch (error) {
     console.error('Open chat room:', error.message);
     return response.status(503).json({ error: '채팅 서버에 연결할 수 없습니다.' });
@@ -412,10 +435,7 @@ app.post('/api/chat/rooms/:id/messages', async (request, response) => {
       roomId, userId: user.id, content });
     if (result.type !== 'CHAT_MESSAGE_SAVED') return response.status(result.message === 'Not a room member' ? 403 : 503)
       .json({ error: result.message });
-    const event = JSON.stringify({ type: 'CHAT_MESSAGE', message: result.message });
-    // Retry the cookie-based account lookup at delivery time when the first
-    // WebSocket lookup was still in progress. Only room members receive it.
-    await notifyChatMembers(result.memberIds, event);
+    // Java announces CHAT_MESSAGE to both members on every server (see routeAuctionEvent).
     return response.status(201).json({ message: result.message });
   } catch (error) {
     console.error('Send chat message:', error.message);
@@ -538,7 +558,24 @@ webSockets.on('connection', (socket, request) => {
 });
 
 // Events the Java server pushes on its own (not replies to a request), routed to the right browsers.
+// They may come from either team member's server: Java shares them through the database channel.
 function routeAuctionEvent(event) {
+  if (event.type === 'BID_ACCEPTED' || event.type === 'FAVORITE_COUNT') {
+    const message = JSON.stringify(event);
+    for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
+  }
+  if (event.type === 'CHAT_MESSAGE') {
+    // Retry the cookie-based account lookup at delivery time when the first
+    // WebSocket lookup was still in progress. Only room members receive it.
+    void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_MESSAGE', message: event.message }));
+  }
+  if (event.type === 'CHAT_ROOM_CREATED') {
+    void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_ROOM_CREATED', roomId: event.roomId }));
+  }
+  if (event.type === 'LIKED_AUCTION_ENDING') {
+    void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'LIKED_AUCTION_ENDING',
+      auctionId: event.auctionId, title: event.title, endsAt: event.endsAt }));
+  }
   if (event.type === 'AUCTION_CLOSED') {
     // Everyone sees the auction end; only the winner is told it was them. User ids stay on the server.
     for (const client of clients) {

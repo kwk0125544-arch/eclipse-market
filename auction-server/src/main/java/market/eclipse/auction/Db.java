@@ -60,13 +60,27 @@ final class Db {
             closeQuietly(connection);
         }
 
+        return lend(open(url, user, password));
+    }
+
+    private static Connection open(String url, String user, String password) throws SQLException {
         Properties properties = new Properties();
         properties.setProperty("user", user);
         properties.setProperty("password", password);
         // If .env ever points at the transaction pooler (port 6543), server connections
         // are shared between clients, so prepared statements must not stay on them.
         properties.setProperty("prepareThreshold", "0");
-        return lend(DriverManager.getConnection(url, properties));
+        return DriverManager.getConnection(url, properties);
+    }
+
+    /** A connection outside the pool, kept open for a long time (used by EventBus to LISTEN). */
+    static Connection openDedicated() throws SQLException {
+        String url = System.getenv("DATABASE_URL");
+        String user = System.getenv("DATABASE_USER");
+        String password = System.getenv("DATABASE_PASSWORD");
+        if (url == null || url.isBlank() || user == null || user.isBlank() || password == null || password.isBlank())
+            throw new SQLException("Database not configured");
+        return open(url, user, password);
     }
 
     /** Wraps the connection so that close() returns it to the pool instead of closing it. */
