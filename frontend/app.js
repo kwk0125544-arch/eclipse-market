@@ -133,7 +133,7 @@ async function loadRemoteFavorites() {
   state.likes = state.likes.filter(id => !String(id).startsWith('db-'));
 }
 async function toggleRemoteLike(product) {
-  if (!signedInUser) { showAuthForm('login', '찜하려면 먼저 로그인해 주세요.'); return; }
+  if (!requireLogin('찜하려면 먼저 로그인해 주세요.')) return;
   const id = product.id;
   const wasLiked = remoteLikes.has(id);
   const show = (liked, count) => {
@@ -183,6 +183,7 @@ function toast(message) {
   toastTimer = setTimeout(() => element.classList.remove('show'),3200);
 }
 function openModal(content) {
+  dialog.classList.remove('compact');
   document.querySelector('#modal-content').innerHTML = `<div class="modal-body">${content}</div>`;
   if (!dialog.open) dialog.showModal();
 }
@@ -346,10 +347,7 @@ async function sendRemoteMessage(room, content) {
 }
 
 async function submitListing(form) {
-  if (!signedInUser) {
-    showAuthForm('login', '상품을 등록하려면 먼저 로그인해 주세요.');
-    return;
-  }
+  if (!requireLogin('상품을 등록하려면 먼저 로그인해 주세요.')) return;
   const data = new FormData(form);
   const auction = data.get('type') === 'auction';
   const payload = new FormData();
@@ -657,7 +655,7 @@ function placeBid(id,amount,name) {
   toast(extended?'[체험용] 입찰이 반영되고 마감 시간이 10초 연장되었어요.':name==='나'?'[체험용] 입찰이 반영됐어요. 실제로 저장되지는 않아요.':'[체험용] 다른 사용자의 입찰이 반영되었어요.');
 }
 async function placeRemoteBid(product, amount) {
-  if (!signedInUser) { showAuthForm('login', '입찰하려면 먼저 로그인해 주세요.'); return; }
+  if (!requireLogin('입찰하려면 먼저 로그인해 주세요.')) return;
   const button = document.querySelector('#bid-form [type="submit"]');
   if (button) button.disabled = true;
   try {
@@ -782,7 +780,12 @@ async function buyRemoteNow(product, button) {
 // on 체험용 products too, the same as on real ones.
 function requireLogin(message) {
   if (signedInUser) return true;
-  showAuthForm('login', message);
+  // Ask first; 확인 opens the login form, 취소 just closes this box.
+  openModal(`<div class="login-confirm"><p>로그인이 필요한 서비스입니다</p>
+    <div class="login-confirm-actions"><button type="button" data-action="login-cancel">취소</button>
+    <button type="button" data-action="login-confirm" data-message="${escapeHtml(message)}">확인</button></div></div>`);
+  dialog.classList.add('compact');
+  dialog.querySelector('[data-action="login-confirm"]').focus();
   return false;
 }
 
@@ -792,7 +795,7 @@ async function goChat(id) {
   if (!requireLogin('채팅하려면 먼저 로그인해 주세요.')) return;
   if (!product.remote) { toast('체험용 상품은 채팅할 수 없어요. 실제 상품에서 채팅을 시작해 주세요.'); return; }
   if (product.remote) {
-    if (!signedInUser) { showAuthForm('login', '채팅하려면 먼저 로그인해 주세요.'); return; }
+    if (!requireLogin('채팅하려면 먼저 로그인해 주세요.')) return;
     if (product.type === 'auction') {
       if (!state.chats.some(chat => chat.remote)) await loadRemoteChats();
       const room = state.chats.find(chat => chat.remote && chat.roomType === 'PRIVATE_TRADE'
@@ -823,6 +826,8 @@ document.addEventListener('click',event=>{
   if(!button) return;
   const {action,id}=button.dataset;
   if(action==='close') dialog.close();
+  if(action==='login-cancel') dialog.close();
+  if(action==='login-confirm') showAuthForm('login', button.dataset.message || '');
   if(action==='toggle-emoticons') {
     emoticonTrayOpen=!emoticonTrayOpen;
     button.setAttribute('aria-expanded',emoticonTrayOpen);
