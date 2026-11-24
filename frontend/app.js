@@ -481,14 +481,27 @@ function renderMy() {
   const nickname = signedInUser.nickname || signedInUser.email?.split('@')[0] || '사용자';
   app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>나의 상품과 거래 내역</p></div><div class="my-head"><span class="avatar mine">${escapeHtml(nickname.slice(0,1))}</span><div><h2>${escapeHtml(nickname)}님의 상점</h2><p>등록 ${own.length}개 · 참여 경매 ${myActivity.bidProductIds.length}개 · 낙찰 ${myActivity.wonProductIds.length}개</p></div><a class="btn primary" href="#/sell">${icon('plus')} 상품 판매하기</a></div><div class="browse-tabs">${[['bids',`참여한 경매 ${myActivity.bidProductIds.length}`],['won',`낙찰·구매 ${myActivity.wonProductIds.length}`],['own',`판매 상품 ${own.length}`]].map(([key,label])=>`<button class="chip ${profileTab===key?'active':''}" data-action="profile-tab" data-tab="${key}">${label}</button>`).join('')}</div><section class="section"><div class="grid">${lists[profileTab].length?lists[profileTab].map(card).join(''):emptyState('아직 거래 내역이 없어요','이 계정의 상품과 거래 내역이 여기에 표시돼요.')}</div></section>`;
 }
+function chatDraft() {
+  const input = document.querySelector('#chat-form [name="message"]');
+  if (!input) return null;
+  return { room: input.form.dataset.id, value: input.value, focused: document.activeElement === input, start: input.selectionStart, end: input.selectionEnd };
+}
+function restoreChatDraft(draft) {
+  const input = document.querySelector('#chat-form [name="message"]');
+  if (!draft || !input || input.form.dataset.id !== draft.room) return;
+  input.value = draft.value;
+  if (draft.focused) { input.focus(); input.setSelectionRange(draft.start, draft.end); }
+}
 function render() {
   const [page,id] = route();
+  const draft = chatDraft();
   app.classList.remove('chat-page');
   if (page==='product') renderDetail(id);
   else if (page==='chat') renderChat(id);
   else if (page==='sell') renderSell();
   else if (page==='my') renderMy();
   else renderHome(page);
+  restoreChatDraft(draft);
   const nav=page==='auction'?'auction':page==='market'?'sale':'all';
   document.querySelectorAll('[data-nav]').forEach(link=>link.classList.toggle('active',link.dataset.nav===nav));
   document.querySelectorAll('.mobile-nav a').forEach(link=>link.classList.toggle('active',link.hash===`#/${page||''}`));
@@ -782,7 +795,7 @@ document.addEventListener('submit',event=>{
     const room=state.chats.find(chat=>chat.id===event.target.dataset.id);
     if (!room) return;
     input.value='';sendChatContent(room,text);
-    if (!room.remote) document.querySelector('[name="message"]').focus();
+    document.querySelector('#chat-form [name="message"]')?.focus();
   }
   if(event.target.id==='sell-form') {
     event.preventDefault();
