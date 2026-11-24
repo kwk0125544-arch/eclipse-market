@@ -450,28 +450,52 @@ webSockets.on('connection', (socket, request) => {
   }).catch(() => {});
 });
 
-let buffer = '';
-const auctionSocket = net.createConnection({ host: auctionHost, port: auctionPort });
-
-auctionSocket.on('connect', () => {
-  auctionSocket.write(JSON.stringify({ type: 'PING', source: 'web-server' }) + '\n');
-});
-
-auctionSocket.on('data', chunk => {
-  buffer += chunk.toString('utf8');
-  const lines = buffer.split('\n');
-  buffer = lines.pop() || '';
-  for (const line of lines) {
-    if (!line.trim()) continue;
+// Events the Java server pushes on its own (not replies to a request), routed to the right browsers.
+function routeAuctionEvent(event) {
+  if (event.type === 'AUCTION_CLOSED') {
+    // Everyone sees the auction end; only the winner is told it was them. User ids stay on the server.
     for (const client of clients) {
-      if (client.readyState === WebSocket.OPEN) client.send(line);
+      if (client.readyState !== WebSocket.OPEN) continue;
+      client.send(JSON.stringify({ type: 'AUCTION_CLOSED', auctionId: event.auctionId, status: event.status,
+        finalPrice: event.finalPrice, closedAt: event.closedAt,
+        youWon: Boolean(client.userId) && client.userId === event.winnerId,
+        youSold: Boolean(client.userId) && client.userId === event.sellerId }));
     }
   }
-});
+  if (event.type === 'PRIVATE_CHAT_CREATED') {
+    const members = event.memberIds || [];
+    for (const client of clients) {
+      if (client.readyState !== WebSocket.OPEN || !members.includes(client.userId)) continue;
+      client.send(JSON.stringify({ type: 'PRIVATE_CHAT_CREATED', auctionId: event.auctionId,
+        roomId: event.roomId, role: client.userId === event.sellerId ? 'seller' : 'buyer' }));
+    }
+  }
+}
 
-auctionSocket.on('error', error => {
-  console.warn('Java auction server connection:', error.message);
-});
+// One long-lived TCP connection subscribed to Java's pushed events; reconnects if Java restarts.
+function connectAuctionEvents() {
+  let buffer = '';
+  const auctionSocket = net.createConnection({ host: auctionHost, port: auctionPort });
+  auctionSocket.on('connect', () => {
+    console.log('Subscribed to Java auction server events');
+    auctionSocket.write(JSON.stringify({ type: 'SUBSCRIBE', requestId: randomUUID(), source: 'web-server' }) + '\n');
+  });
+  auctionSocket.on('data', chunk => {
+    buffer += chunk.toString('utf8');
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try { routeAuctionEvent(JSON.parse(line)); }
+      catch (error) { console.warn('Bad auction event:', error.message); }
+    }
+  });
+  auctionSocket.on('error', error => {
+    console.warn('Java auction server connection:', error.message);
+  });
+  auctionSocket.on('close', () => setTimeout(connectAuctionEvents, 3000));
+}
+connectAuctionEvents();
 
 server.listen(port, () => {
   console.log('Eclipse Market web server: http://localhost:' + port);

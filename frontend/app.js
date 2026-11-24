@@ -218,6 +218,8 @@ async function loadRemoteMessages(room) {
       id: message.id, sender: message.sender_id === signedInUser?.id ? 'buyer' : 'seller',
       text: message.content, time: new Date(message.created_at).getTime()
     }));
+    if (room.roomType === 'PRIVATE_TRADE') room.messages.unshift({ sender: 'system',
+      text: '경매가 낙찰되어 판매자와 낙찰자 전용 거래 채팅방이 열렸어요.', time: room.messages[0]?.time || Date.now() });
     save();
     if (route()[1] === room.id) render();
   } catch { toast('대화 내용을 불러올 수 없어요.'); }
@@ -528,6 +530,17 @@ async function placeRemoteBid(product, amount) {
   } catch { toast('경매 서버에 연결할 수 없어요.'); }
   finally { if (button?.isConnected) button.disabled = false; }
 }
+function applyAuctionClosed(event) {
+  const product = getProduct(`db-${event.auctionId}`);
+  if (!product?.remote || product.status !== 'open') return;
+  product.status = String(event.status).toLowerCase();
+  if (event.finalPrice != null) product.price = Number(event.finalPrice);
+  product.endsAt = Math.min(product.endsAt || Date.now(), Date.now());
+  if (event.youWon) product.buyer = '나';
+  save(); render();
+  if (event.youSold && product.status === 'expired') toast('입찰 없이 경매가 마감되었어요.');
+  else if (!event.youWon && !event.youSold && route()[1] === product.id) toast('경매가 종료되었어요.');
+}
 function applyBidEvent(event) {
   const product = getProduct(`db-${event.auctionId}`);
   if (!product?.remote || Number(event.version) <= (product.version || 0)) return;
@@ -546,6 +559,12 @@ function connectLiveBids() {
       const event = JSON.parse(message.data);
       if (event.type === 'BID_ACCEPTED') applyBidEvent(event);
       if (event.type === 'CHAT_ROOM_CREATED') void loadRemoteChats();
+      if (event.type === 'AUCTION_CLOSED') applyAuctionClosed(event);
+      if (event.type === 'PRIVATE_CHAT_CREATED') {
+        toast(event.role === 'buyer' ? '낙찰되었어요! 판매자와 거래 채팅방이 열렸습니다.'
+          : '경매가 낙찰되었어요. 낙찰자와 거래 채팅방이 열렸습니다.');
+        void loadRemoteChats();
+      }
       if (event.type === 'CHAT_MESSAGE') {
         const room = state.chats.find(chat => chat.id === `server-room-${event.message.room_id}`);
         if (room) {
@@ -570,7 +589,15 @@ async function goChat(id) {
   if (signedInUser && !product.remote) { toast('샘플 상품이에요. 실제 상품에서 채팅을 시작해 주세요.'); return; }
   if (product.remote) {
     if (!signedInUser) { showAuthForm('login', '채팅하려면 먼저 로그인해 주세요.'); return; }
-    if (product.type === 'auction') { toast('경매 거래 채팅은 낙찰 후 열려요.'); return; }
+    if (product.type === 'auction') {
+      if (!state.chats.some(chat => chat.remote)) await loadRemoteChats();
+      const room = state.chats.find(chat => chat.remote && chat.roomType === 'PRIVATE_TRADE'
+        && chat.productId === product.id);
+      if (room) navigate(`#/chat/${room.id}`);
+      else toast(product.status === 'sold' ? '거래 채팅방을 불러오는 중이에요. 잠시 후 다시 시도해 주세요.'
+        : '경매 거래 채팅은 낙찰 후 열려요.');
+      return;
+    }
     try {
       const response = await fetch('/api/chat/rooms', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
