@@ -104,11 +104,12 @@ function requestAuctionServer(command) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ host: auctionHost, port: auctionPort });
     let reply = '';
+    socket.setEncoding('utf8');
     socket.setTimeout(8000);
     socket.on('connect', () => socket.write(JSON.stringify(command) + '\n'));
     socket.on('data', chunk => {
-      reply += chunk.toString('utf8');
-      if (reply.length > 16384) return socket.destroy(new Error('Auction response too large'));
+      reply += chunk;
+      if (reply.length > 1024 * 1024) return socket.destroy(new Error('Auction response too large'));
       const end = reply.indexOf('\n');
       if (end < 0) return;
       try {
@@ -121,6 +122,15 @@ function requestAuctionServer(command) {
     socket.on('error', reject);
     socket.on('close', () => { if (!reply.includes('\n')) reject(new Error('Auction server disconnected')); });
   });
+}
+
+function withImageUrl(product) {
+  return {
+    ...product,
+    image_url: product.image_path
+      ? supabase.storage.from(productImagesBucket).getPublicUrl(product.image_path).data.publicUrl
+      : null
+  };
 }
 
 app.get('/api/health', (_request, response) => {
@@ -151,13 +161,25 @@ app.get('/api/products', async (_request, response) => {
     return response.status(500).json({ error: error.message });
   }
 
-  const products = data.map(product => ({
-    ...product,
-    image_url: product.image_path
-      ? supabase.storage.from(productImagesBucket).getPublicUrl(product.image_path).data.publicUrl
-      : null
-  }));
-  return response.json({ products });
+  // Finished auctions leave the public list; their sellers, winners and bidders get them from /api/me/products.
+  const listed = data.filter(product => {
+    const auction = Array.isArray(product.auctions) ? product.auctions[0] : product.auctions;
+    return !auction || auction.status === 'OPEN';
+  });
+  return response.json({ products: listed.map(withImageUrl) });
+});
+
+app.get('/api/me/products', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  try {
+    const result = await requestAuctionServer({ type: 'CLOSED_PRODUCTS', requestId: randomUUID(), userId: user.id });
+    if (result.type !== 'CLOSED_PRODUCTS') return response.status(503).json({ error: '거래 내역을 불러올 수 없습니다.' });
+    return response.json({ products: result.products.map(withImageUrl) });
+  } catch (error) {
+    console.error('Read closed products:', error.message);
+    return response.status(503).json({ error: '거래 내역을 불러올 수 없습니다.' });
+  }
 });
 
 app.get('/api/me/activity', async (request, response) => {
@@ -286,6 +308,30 @@ app.post('/api/auctions/:id/bids', async (request, response) => {
     extended: result.extended });
   for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(event);
   return response.status(201).json({ bid: result });
+});
+
+app.post('/api/auctions/:id/buy-now', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const id = Number(request.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return response.status(400).json({ error: '상품 정보를 확인해 주세요.' });
+  let result;
+  try {
+    result = await requestAuctionServer({ type: 'BUY_NOW', requestId: randomUUID(), auctionId: id, buyerId: user.id });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+  if (result.type !== 'BUY_NOW_ACCEPTED') {
+    const messages = {
+      'Auction closed': '이미 종료된 경매예요.',
+      'Seller cannot buy': '내 상품은 구매할 수 없어요.',
+      'Buy-now unavailable': '즉시구매가 없는 상품이에요.',
+      'Auction not found': '상품을 찾을 수 없어요.'
+    };
+    const known = messages[result.message];
+    return response.status(known ? 409 : 503).json({ error: known || '구매를 처리하지 못했어요. 다시 시도해 주세요.' });
+  }
+  return response.status(201).json({ auctionId: result.auctionId, finalPrice: result.finalPrice, roomId: result.roomId });
 });
 
 app.post('/api/chat/rooms', async (request, response) => {

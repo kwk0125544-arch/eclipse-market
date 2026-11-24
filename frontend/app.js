@@ -109,7 +109,8 @@ function fromApiProduct(row) {
     createdAt: new Date(row.created_at).getTime(),
     endsAt: auctionData?.ends_at ? new Date(auctionData.ends_at).getTime() : null,
     bids: [], count: Number(auctionData?.version ?? 0), version: Number(auctionData?.version ?? 0),
-    views: 0, likes: 0, antiSniping: true
+    views: 0, likes: 0, antiSniping: true,
+    buyer: row.is_buyer ? '나' : null
   };
 }
 
@@ -118,6 +119,13 @@ async function loadRemoteProducts() {
   if (!response.ok) throw new Error('Products request failed');
   const result = await response.json();
   const remoteProducts = result.products.map(fromApiProduct);
+  if (signedInUser) {
+    // Finished auctions are not in the public list, so the shop asks for the ones this account took part in.
+    const mine = await fetch('/api/me/products').then(reply => reply.ok ? reply.json() : null).catch(() => null);
+    for (const row of mine?.products || []) {
+      if (!remoteProducts.some(product => product.databaseId === row.id)) remoteProducts.push(fromApiProduct(row));
+    }
+  }
   state.products = [...remoteProducts, ...state.products.filter(product => !product.remote)];
   save();
   render();
@@ -365,6 +373,7 @@ function hero() {
 function filteredProducts(type) {
   let products = state.products.filter(product => {
     if (signedInUser && !product.remote) return false;
+    if (product.status !== 'open') return false;
     const matchType = type==='all' || product.type===type;
     const matchCategory = selectedCategory==='전체' || product.category===selectedCategory;
     const matchSearch = `${product.title} ${product.category} ${product.seller}`.toLowerCase().includes(searchQuery.toLowerCase());
@@ -550,6 +559,7 @@ function applyAuctionClosed(event) {
   product.endsAt = Math.min(product.endsAt || Date.now(), Date.now());
   if (event.youWon) product.buyer = '나';
   save(); render();
+  if ((event.youWon || event.youSold) && signedInUser) void loadMyActivity(signedInUser.id);
   if (event.youSold && product.status === 'expired') toast('입찰 없이 경매가 마감되었어요.');
   else if (!event.youWon && !event.youSold && route()[1] === product.id) toast('경매가 종료되었어요.');
 }
@@ -593,7 +603,37 @@ connectLiveBids();
 function showBuyModal(id) {
   const product=getProduct(id);
   if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');return;}
+  if(product.remote && !signedInUser) {showAuthForm('login','즉시구매하려면 먼저 로그인해 주세요.');return;}
+  if(product.seller==='나') {toast('내 상품은 구매할 수 없어요.');return;}
+  if(product.remote) {
+    openModal(`${modalHeading('이 가격으로 바로 구매할까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 바로 끝나고 판매자와 거래 채팅방이 열려요.</p><p class="note">결제는 앱에서 이뤄지지 않아요. 채팅에서 판매자와 거래 방법을 정해 주세요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정</button></div>`);
+    return;
+  }
   openModal(`${modalHeading('이 가격으로 바로 만나볼까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 종료되고 판매자와 1:1 거래 채팅방이 열려요.</p><p class="note">샘플 거래 체험입니다. 실제 결제는 발생하지 않아요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정 체험</button></div>`);
+}
+async function buyRemoteNow(product, button) {
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/auctions/${product.databaseId}/buy-now`, { method: 'POST' });
+    const result = await response.json().catch(() => ({}));
+    if (response.status === 401) { showAuthForm('login', '즉시구매하려면 다시 로그인해 주세요.'); return; }
+    if (!response.ok) {
+      dialog.close();
+      toast(result.error || '구매를 처리하지 못했어요.');
+      if (response.status === 409) await loadRemoteProducts();
+      return;
+    }
+    product.status = 'sold';
+    product.buyer = '나';
+    product.price = Number(result.finalPrice);
+    product.endsAt = Math.min(product.endsAt || Date.now(), Date.now());
+    save();
+    dialog.close();
+    await Promise.all([loadRemoteChats(), loadMyActivity(signedInUser.id)]);
+    navigate(`#/chat/server-room-${result.roomId}`);
+    toast('구매가 확정되어 거래 채팅방이 열렸어요.');
+  } catch { toast('경매 서버에 연결할 수 없어요.'); }
+  finally { if (button.isConnected) button.disabled = false; }
 }
 async function goChat(id) {
   const product=getProduct(id);
@@ -679,13 +719,11 @@ document.addEventListener('click',event=>{
     const product=getProduct(route()[1]);
     input.value=Math.min(Number(input.value)+Number(button.dataset.amount),product.buyNow);
   }
-  if(action==='buy') {
-    if (getProduct(id)?.remote) toast('즉시구매는 서버 거래 기능 연결 후 사용할 수 있어요.');
-    else showBuyModal(id);
-  }
+  if(action==='buy') showBuyModal(id);
   if(action==='confirm-buy') {
     settleExpired();
     const product=getProduct(id);
+    if(product?.remote) {void buyRemoteNow(product,button);return;}
     if(product.status!=='open') {dialog.close();render();toast('이미 종료된 경매예요.');return;}
     if(product.seller==='나') {dialog.close();toast('내 상품은 구매할 수 없어요.');return;}
     finishAuction(product,'나',product.buyNow);dialog.close();goChat(id);toast('거래가 확정되어 1:1 채팅방이 열렸어요.');

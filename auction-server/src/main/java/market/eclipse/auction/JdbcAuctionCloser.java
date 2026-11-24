@@ -96,53 +96,65 @@ final class JdbcAuctionCloser {
                 return List.of(closedEvent(auctionId, "EXPIRED", null, null, null));
             }
 
-            try (PreparedStatement sold = connection.prepareStatement(
-                    "update public.auctions set status='SOLD',winner_id=?,current_price=? where product_id=?")) {
-                sold.setObject(1, winner); sold.setLong(2, finalPrice); sold.setLong(3, auctionId);
-                sold.executeUpdate();
-            }
-            try (PreparedStatement product = connection.prepareStatement(
-                    "update public.products set status='SOLD' where id=?")) {
-                product.setLong(1, auctionId);
-                product.executeUpdate();
-            }
-            long transactionId;
-            try (PreparedStatement trade = connection.prepareStatement(
-                    "insert into public.transactions(product_id,seller_id,buyer_id,final_price) "
-                    + "values(?,?,?,?) returning id")) {
-                trade.setLong(1, auctionId); trade.setObject(2, seller);
-                trade.setObject(3, winner); trade.setLong(4, finalPrice);
-                try (ResultSet row = trade.executeQuery()) { row.next(); transactionId = row.getLong(1); }
-            }
-            long roomId;
-            try (PreparedStatement room = connection.prepareStatement(
-                    "insert into public.chat_rooms(product_id,transaction_id,room_type) "
-                    + "values(?,?,'PRIVATE_TRADE') returning id")) {
-                room.setLong(1, auctionId); room.setLong(2, transactionId);
-                try (ResultSet row = room.executeQuery()) { row.next(); roomId = row.getLong(1); }
-            }
-            try (PreparedStatement members = connection.prepareStatement(
-                    "insert into public.chat_room_members(room_id,user_id) values(?,?),(?,?)")) {
-                members.setLong(1, roomId); members.setObject(2, seller);
-                members.setLong(3, roomId); members.setObject(4, winner);
-                members.executeUpdate();
-            }
+            Sale sale = completeSale(connection, auctionId, seller, winner, finalPrice);
             connection.commit();
-            System.out.printf("Auction %d sold for %d, private room %d%n", auctionId, finalPrice, roomId);
-
-            Map<String, Object> chat = new HashMap<>();
-            chat.put("type", "PRIVATE_CHAT_CREATED");
-            chat.put("auctionId", auctionId);
-            chat.put("roomId", roomId);
-            chat.put("sellerId", seller.toString());
-            chat.put("memberIds", List.of(seller.toString(), winner.toString()));
-            return List.of(closedEvent(auctionId, "SOLD", finalPrice, winner, seller), chat);
+            System.out.printf("Auction %d sold for %d, private room %d%n", auctionId, finalPrice, sale.roomId());
+            return sale.events();
         } catch (SQLException failure) {
             connection.rollback();
             throw failure;
         } finally {
             connection.setAutoCommit(true);
         }
+    }
+
+    /** What a finished sale created: its private chat room and the events to publish after commit. */
+    record Sale(long roomId, List<Map<String, Object>> events) {}
+
+    /**
+     * Records a sale inside the caller's transaction, which must already hold the auction row lock.
+     * Used by both the timer close and buy-now, so the two always finish a sale the same way.
+     */
+    static Sale completeSale(Connection connection, long auctionId, UUID seller, UUID winner, long finalPrice)
+            throws SQLException {
+        try (PreparedStatement sold = connection.prepareStatement(
+                "update public.auctions set status='SOLD',winner_id=?,current_price=? where product_id=?")) {
+            sold.setObject(1, winner); sold.setLong(2, finalPrice); sold.setLong(3, auctionId);
+            sold.executeUpdate();
+        }
+        try (PreparedStatement product = connection.prepareStatement(
+                "update public.products set status='SOLD' where id=?")) {
+            product.setLong(1, auctionId);
+            product.executeUpdate();
+        }
+        long transactionId;
+        try (PreparedStatement trade = connection.prepareStatement(
+                "insert into public.transactions(product_id,seller_id,buyer_id,final_price) "
+                + "values(?,?,?,?) returning id")) {
+            trade.setLong(1, auctionId); trade.setObject(2, seller);
+            trade.setObject(3, winner); trade.setLong(4, finalPrice);
+            try (ResultSet row = trade.executeQuery()) { row.next(); transactionId = row.getLong(1); }
+        }
+        long roomId;
+        try (PreparedStatement room = connection.prepareStatement(
+                "insert into public.chat_rooms(product_id,transaction_id,room_type) "
+                + "values(?,?,'PRIVATE_TRADE') returning id")) {
+            room.setLong(1, auctionId); room.setLong(2, transactionId);
+            try (ResultSet row = room.executeQuery()) { row.next(); roomId = row.getLong(1); }
+        }
+        try (PreparedStatement members = connection.prepareStatement(
+                "insert into public.chat_room_members(room_id,user_id) values(?,?),(?,?)")) {
+            members.setLong(1, roomId); members.setObject(2, seller);
+            members.setLong(3, roomId); members.setObject(4, winner);
+            members.executeUpdate();
+        }
+        Map<String, Object> chat = new HashMap<>();
+        chat.put("type", "PRIVATE_CHAT_CREATED");
+        chat.put("auctionId", auctionId);
+        chat.put("roomId", roomId);
+        chat.put("sellerId", seller.toString());
+        chat.put("memberIds", List.of(seller.toString(), winner.toString()));
+        return new Sale(roomId, List.of(closedEvent(auctionId, "SOLD", finalPrice, winner, seller), chat));
     }
 
     private static Map<String, Object> closedEvent(long auctionId, String status, Long price, UUID winner, UUID seller) {

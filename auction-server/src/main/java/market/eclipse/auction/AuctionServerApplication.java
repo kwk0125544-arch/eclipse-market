@@ -14,6 +14,7 @@ public final class AuctionServerApplication {
     private static final Map<Long, Auction> AUCTIONS = new ConcurrentHashMap<>();
     private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding();
     private static final JdbcChat PERSISTENT_CHAT = new JdbcChat();
+    private static final JdbcTrades TRADES = new JdbcTrades(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
@@ -83,6 +84,9 @@ public final class AuctionServerApplication {
                         case "BID_PLACE" -> bid(command, requestId);
                         case "BID_PLACE_DB" -> PERSISTENT_BIDDING.place(command.path("auctionId").asLong(),
                                 command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
+                        case "BUY_NOW" -> TRADES.buyNow(command.path("auctionId").asLong(),
+                                command.path("buyerId").asText(""), requestId);
+                        case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);
                         case "CHAT_OPEN" -> PERSISTENT_CHAT.open(command.path("productId").asLong(),
                                 command.path("userId").asText(""), requestId);
                         case "CHAT_LIST" -> PERSISTENT_CHAT.list(command.path("userId").asText(""), requestId);
