@@ -41,13 +41,36 @@ DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.en
 - `CHAT_OPEN`: `productId`, `userId`. Java 서버가 판매자 본인 여부를 확인하고 상품별·구매자별 1:1 방을 생성하거나 기존 방을 반환합니다.
 - `CHAT_LIST`: `userId`. 해당 사용자가 참여한 방만 반환합니다.
 - `CHAT_HISTORY`: `roomId`, `userId`. 방 멤버에게만 메시지 내역을 반환합니다.
-- `CHAT_SEND`: `roomId`, `userId`, `content`. 멤버만 메시지를 DB에 저장할 수 있습니다.
+- `CHAT_SEND`: `roomId`, `userId`, `content`. 멤버만 메시지를 DB에 저장할 수 있습니다. 이모티콘은 `content`에 `[EMOTICON:win]` 같은 코드로 보내고, 브라우저가 이 코드를 그림으로 표시합니다.
 
-메시지 저장 성공 후 웹 서버는 `CHAT_MESSAGE`를 방의 두 멤버가 연결한 WebSocket에만 보냅니다. 채팅방 생성은 판매자에게 `CHAT_ROOM_CREATED`로 알립니다. 일반 상품 채팅은 `PRODUCT_INQUIRY` 방을 사용합니다. 낙찰 후 `PRIVATE_TRADE` 방 자동 생성은 별도 구현이 필요합니다.
+메시지 저장 성공 후 웹 서버는 `CHAT_MESSAGE`를 방의 두 멤버가 연결한 WebSocket에만 보냅니다. 채팅방 생성은 판매자에게 `CHAT_ROOM_CREATED`로 알립니다. 일반 상품 채팅은 `PRODUCT_INQUIRY` 방을 사용하고, 낙찰 후에는 아래 자동 마감 과정에서 `PRIVATE_TRADE` 방이 만들어집니다.
+
+## 이벤트 구독과 경매 자동 마감
+
+웹 서버는 시작할 때 Java 서버와 TCP 연결 하나를 계속 열어 두고 `SUBSCRIBE`를 보냅니다. Java 서버는 `SUBSCRIBED`로 응답하고, 이후 요청이 없어도 이 연결로 이벤트를 먼저 보냅니다(서버 푸시). 연결이 끊기면 웹 서버가 3초 후 다시 연결합니다.
+
+    {"type":"SUBSCRIBE","requestId":"...","source":"web-server"}
+    {"type":"SUBSCRIBED","requestId":"..."}
+
+Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `ends_at`이 지난 경매를 찾습니다. 경매마다 하나의 트랜잭션에서 입찰과 같은 `auctions` 행을 `FOR UPDATE`로 잠근 뒤 상태와 마감 시각을 다시 확인합니다. 그래서 마감 직전 입찰로 시간이 연장되었거나 이미 마감된 경매는 건너뜁니다.
+
+- 입찰이 없으면 `auctions.status`를 `EXPIRED`로 바꿉니다.
+- 입찰이 있으면 최고가(같은 금액이면 먼저 들어온 입찰) 입찰자를 낙찰자로 정하고, 한 트랜잭션 안에서 `auctions`(`SOLD`, `winner_id`), `products`(`SOLD`), `transactions` 행, `PRIVATE_TRADE` 채팅방과 판매자·낙찰자 멤버를 저장합니다.
+
+커밋 후 Java 서버가 구독 연결로 보내는 이벤트:
+
+    {"type":"AUCTION_CLOSED","auctionId":12,"status":"SOLD","finalPrice":210000,"winnerId":"...","sellerId":"...","closedAt":"..."}
+    {"type":"PRIVATE_CHAT_CREATED","auctionId":12,"roomId":7,"sellerId":"...","memberIds":["...","..."]}
+
+웹 서버는 `AUCTION_CLOSED`를 모든 브라우저에 보내되 사용자 ID는 빼고 `youWon`/`youSold`만 붙입니다. `PRIVATE_CHAT_CREATED`는 두 멤버의 브라우저에만 `roomId`와 `role`(`buyer`/`seller`)로 보냅니다. 서버가 꺼져 있던 동안 마감 시간이 지난 경매는 다시 켜졌을 때 바로 마감됩니다.
 
 ## 예정된 메시지
 
-- AUCTION_EXTENDED
-- AUCTION_CLOSED
-- PRIVATE_CHAT_CREATED
+- 즉시구매(`BUY_NOW`)로 경매를 바로 종료하는 명령
 
+## 즉시구매와 종료된 상품 조회
+
+- `BUY_NOW`: `requestId`, `auctionId`, `buyerId`. Java 서버가 입찰·자동 마감과 같은 경매 행을 `FOR UPDATE`로 잠그고 상태를 확인하므로, 여러 명이 동시에 눌러도 한 명만 성공합니다.
+- 성공 응답 `BUY_NOW_ACCEPTED`: `auctionId`, `finalPrice`, `roomId`. 낙찰 처리, 거래 기록, 전용 채팅방 생성은 한 트랜잭션으로 저장되고, 커밋 후 `AUCTION_CLOSED`와 `PRIVATE_CHAT_CREATED`를 구독 연결로 보냅니다.
+- 실패 응답 `BUY_NOW_REJECTED`: `message`는 `Auction closed`, `Seller cannot buy`, `Buy-now unavailable`, `Auction not found` 등입니다.
+- `CLOSED_PRODUCTS`: `requestId`, `userId`. 이 사용자가 판매했거나 낙찰받았거나 입찰한 종료 경매를 최근 순으로 최대 50개 돌려줍니다. 웹 서버의 `GET /api/me/products`가 내 상점 화면에 사용합니다.

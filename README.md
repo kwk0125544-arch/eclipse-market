@@ -33,7 +33,7 @@ Java 경매 서버가 입찰 검증, 경매별 동시성 제어, 타이머와 �
 
 Supabase publishable key는 RLS와 함께 브라우저에서 사용할 수 있지만, secret/service-role key와 DB 비밀번호는 서버의 `.env`에만 보관합니다. 입찰 승인, 최고가 변경, 낙찰 확정은 Java 경매 서버만 수행합니다.
 
-회원, 상품과 상품 사진은 Supabase에 저장됩니다. 실제 경매 상품의 입찰과 일반 거래 상품의 1:1 문의 채팅은 로그인 확인 후 Node에서 Java TCP 서버로 전달합니다. Java는 입찰을 PostgreSQL 행 잠금 트랜잭션으로 저장하고, 채팅방·메시지·멤버를 DB에 저장합니다. Node는 채팅 이벤트를 해당 두 계정의 브라우저에만 WebSocket으로 전달합니다. Java 서버가 DB에 연결하도록 `.env`에 `DATABASE_URL`(JDBC 형식), `DATABASE_USER`, `DATABASE_PASSWORD`를 입력해야 합니다. 샘플 채팅은 브라우저에만 저장됩니다. 자동 마감과 낙찰 후 전용 채팅은 아직 구현 전입니다.
+회원, 상품과 상품 사진은 Supabase에 저장됩니다. 실제 경매 상품의 입찰과 일반 거래 상품의 1:1 문의 채팅은 로그인 확인 후 Node에서 Java TCP 서버로 전달합니다. Java는 입찰을 PostgreSQL 행 잠금 트랜잭션으로 저장하고, 채팅방·메시지·멤버를 DB에 저장합니다. Node는 채팅 이벤트를 해당 두 계정의 브라우저에만 WebSocket으로 전달합니다. Java 서버가 DB에 연결하도록 `.env`에 `DATABASE_URL`(JDBC 형식), `DATABASE_USER`, `DATABASE_PASSWORD`를 입력해야 합니다. 샘플 채팅은 브라우저에만 저장됩니다. 채팅 이모티콘은 `frontend/emoticons.js`에 있으며, 메시지에는 짧은 코드만 저장합니다. Java 서버의 타이머가 1초마다 마감된 경매를 찾아 낙찰자를 확정하고 판매자·낙찰자 전용 채팅방을 만들며, 그 결과를 웹 서버를 거쳐 WebSocket으로 알립니다. 즉시구매도 같은 경매 행 잠금으로 한 명만 성공하며, 끝난 경매는 전체 목록에서 빠지고 판매자·낙찰자·입찰자의 내 상점에 남습니다.
 
 ## 개발 원칙
 
