@@ -109,7 +109,8 @@ function fromApiProduct(row) {
     createdAt: new Date(row.created_at).getTime(),
     endsAt: auctionData?.ends_at ? new Date(auctionData.ends_at).getTime() : null,
     bids: [], count: Number(auctionData?.version ?? 0), version: Number(auctionData?.version ?? 0),
-    views: 0, likes: 0, antiSniping: true
+    views: 0, likes: 0, antiSniping: true,
+    buyer: row.is_buyer ? '나' : null
   };
 }
 
@@ -118,6 +119,13 @@ async function loadRemoteProducts() {
   if (!response.ok) throw new Error('Products request failed');
   const result = await response.json();
   const remoteProducts = result.products.map(fromApiProduct);
+  if (signedInUser) {
+    // Finished auctions are not in the public list, so the shop asks for the ones this account took part in.
+    const mine = await fetch('/api/me/products').then(reply => reply.ok ? reply.json() : null).catch(() => null);
+    for (const row of mine?.products || []) {
+      if (!remoteProducts.some(product => product.databaseId === row.id)) remoteProducts.push(fromApiProduct(row));
+    }
+  }
   state.products = [...remoteProducts, ...state.products.filter(product => !product.remote)];
   save();
   render();
@@ -218,9 +226,23 @@ async function loadRemoteMessages(room) {
       id: message.id, sender: message.sender_id === signedInUser?.id ? 'buyer' : 'seller',
       text: message.content, time: new Date(message.created_at).getTime()
     }));
+    if (room.roomType === 'PRIVATE_TRADE') room.messages.unshift({ sender: 'system',
+      text: '경매가 낙찰되어 판매자와 낙찰자 전용 거래 채팅방이 열렸어요.', time: room.messages[0]?.time || Date.now() });
     save();
     if (route()[1] === room.id) render();
   } catch { toast('대화 내용을 불러올 수 없어요.'); }
+}
+
+let emoticonTrayOpen = false;
+function messageBody(text) {
+  const emoticon = findEmoticon(text);
+  return emoticon ? `<div class="emoticon-message">${emoticonArt(emoticon)}</div>` : `<p>${escapeHtml(text)}</p>`;
+}
+function sendChatContent(room, content) {
+  if (room.remote) { void sendRemoteMessage(room, content); return; }
+  room.messages.push({ sender: room.view, text: content, time: Date.now() });
+  save();
+  render();
 }
 
 async function sendRemoteMessage(room, content) {
@@ -351,6 +373,7 @@ function hero() {
 function filteredProducts(type) {
   let products = state.products.filter(product => {
     if (signedInUser && !product.remote) return false;
+    if (product.status !== 'open') return false;
     const matchType = type==='all' || product.type===type;
     const matchCategory = selectedCategory==='전체' || product.category===selectedCategory;
     const matchSearch = `${product.title} ${product.category} ${product.seller}`.toLowerCase().includes(searchQuery.toLowerCase());
@@ -427,12 +450,12 @@ function renderChat(id) {
   const view = desktopRoom?.view||'buyer';
   app.innerHTML = `<section class="chat-shell ${room?'has-room':''}"><aside class="chat-sidebar"><h1>채팅</h1><p>취향이 이어지는 대화</p>${chats.length?chats.map(chat=>{
     const item=getProduct(chat.productId);const last=chat.messages.at(-1);
-    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.remote ? chat.otherName : chat.seller==='나'?'구매자':chat.seller)}</b><p>${escapeHtml(last?.text || chat.lastMessage || '대화를 시작해 보세요.')}</p></div></a>`;
+    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.remote ? chat.otherName : chat.seller==='나'?'구매자':chat.seller)}</b><p>${escapeHtml(emoticonPreview(last?.text || chat.lastMessage || '대화를 시작해 보세요.'))}</p></div></a>`;
   }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
   <div class="chat-content">${desktopRoom?`<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a><span class="avatar">${escapeHtml((desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자').slice(0,1))}</span><div><h2>${escapeHtml(desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자')}</h2><small>${product.type==='auction'?'낙찰 거래 전용 대화방':'상품 문의'}</small></div></div>
   <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${product.status==='sold'?'거래 확정':'판매 중'} ›</span></a>
-  <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''}"><p>${escapeHtml(message.text)}</p><time>${timeLabel(message.time)}</time></div>`).join('')}</div>
-  <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off"><button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>
+  <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''}">${messageBody(message.text)}<time>${timeLabel(message.time)}</time></div>`).join('')}</div>
+  <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><button class="emoticon-toggle" type="button" data-action="toggle-emoticons" aria-label="이모티콘" aria-expanded="${emoticonTrayOpen}" aria-controls="emoticon-tray"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg></button><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off"><button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>${emoticonTray(emoticonTrayOpen)}
   ${desktopRoom.remote ? '' : `<div class="demo-chat-note"><span>샘플 대화 · 현재 ${view==='buyer'?'구매자':'판매자'} 화면</span><button data-action="switch-chat" data-id="${desktopRoom.id}">${view==='buyer'?'판매자':'구매자'} 화면으로 체험</button></div>`}`:emptyState('새로운 거래의 시작','상품을 고르고 판매자와 이야기를 나눠보세요.')}</div></section>`;
   const messages = document.querySelector('#messages');
   if(messages) messages.scrollTop=messages.scrollHeight;
@@ -528,6 +551,18 @@ async function placeRemoteBid(product, amount) {
   } catch { toast('경매 서버에 연결할 수 없어요.'); }
   finally { if (button?.isConnected) button.disabled = false; }
 }
+function applyAuctionClosed(event) {
+  const product = getProduct(`db-${event.auctionId}`);
+  if (!product?.remote || product.status !== 'open') return;
+  product.status = String(event.status).toLowerCase();
+  if (event.finalPrice != null) product.price = Number(event.finalPrice);
+  product.endsAt = Math.min(product.endsAt || Date.now(), Date.now());
+  if (event.youWon) product.buyer = '나';
+  save(); render();
+  if ((event.youWon || event.youSold) && signedInUser) void loadMyActivity(signedInUser.id);
+  if (event.youSold && product.status === 'expired') toast('입찰 없이 경매가 마감되었어요.');
+  else if (!event.youWon && !event.youSold && route()[1] === product.id) toast('경매가 종료되었어요.');
+}
 function applyBidEvent(event) {
   const product = getProduct(`db-${event.auctionId}`);
   if (!product?.remote || Number(event.version) <= (product.version || 0)) return;
@@ -546,6 +581,12 @@ function connectLiveBids() {
       const event = JSON.parse(message.data);
       if (event.type === 'BID_ACCEPTED') applyBidEvent(event);
       if (event.type === 'CHAT_ROOM_CREATED') void loadRemoteChats();
+      if (event.type === 'AUCTION_CLOSED') applyAuctionClosed(event);
+      if (event.type === 'PRIVATE_CHAT_CREATED') {
+        toast(event.role === 'buyer' ? '낙찰되었어요! 판매자와 거래 채팅방이 열렸습니다.'
+          : '경매가 낙찰되었어요. 낙찰자와 거래 채팅방이 열렸습니다.');
+        void loadRemoteChats();
+      }
       if (event.type === 'CHAT_MESSAGE') {
         const room = state.chats.find(chat => chat.id === `server-room-${event.message.room_id}`);
         if (room) {
@@ -562,7 +603,37 @@ connectLiveBids();
 function showBuyModal(id) {
   const product=getProduct(id);
   if(!product||product.status!=='open') {toast('이미 종료된 경매예요.');return;}
+  if(product.remote && !signedInUser) {showAuthForm('login','즉시구매하려면 먼저 로그인해 주세요.');return;}
+  if(product.seller==='나') {toast('내 상품은 구매할 수 없어요.');return;}
+  if(product.remote) {
+    openModal(`${modalHeading('이 가격으로 바로 구매할까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 바로 끝나고 판매자와 거래 채팅방이 열려요.</p><p class="note">결제는 앱에서 이뤄지지 않아요. 채팅에서 판매자와 거래 방법을 정해 주세요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정</button></div>`);
+    return;
+  }
   openModal(`${modalHeading('이 가격으로 바로 만나볼까요?')}<p>${escapeHtml(product.title)}</p><p class="modal-price">${money(product.buyNow)}<small> 원</small></p><p>경매가 종료되고 판매자와 1:1 거래 채팅방이 열려요.</p><p class="note">샘플 거래 체험입니다. 실제 결제는 발생하지 않아요.</p><div class="action-row"><button class="btn" data-action="close">돌아가기</button><button class="btn primary" data-action="confirm-buy" data-id="${id}">구매 확정 체험</button></div>`);
+}
+async function buyRemoteNow(product, button) {
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/auctions/${product.databaseId}/buy-now`, { method: 'POST' });
+    const result = await response.json().catch(() => ({}));
+    if (response.status === 401) { showAuthForm('login', '즉시구매하려면 다시 로그인해 주세요.'); return; }
+    if (!response.ok) {
+      dialog.close();
+      toast(result.error || '구매를 처리하지 못했어요.');
+      if (response.status === 409) await loadRemoteProducts();
+      return;
+    }
+    product.status = 'sold';
+    product.buyer = '나';
+    product.price = Number(result.finalPrice);
+    product.endsAt = Math.min(product.endsAt || Date.now(), Date.now());
+    save();
+    dialog.close();
+    await Promise.all([loadRemoteChats(), loadMyActivity(signedInUser.id)]);
+    navigate(`#/chat/server-room-${result.roomId}`);
+    toast('구매가 확정되어 거래 채팅방이 열렸어요.');
+  } catch { toast('경매 서버에 연결할 수 없어요.'); }
+  finally { if (button.isConnected) button.disabled = false; }
 }
 async function goChat(id) {
   const product=getProduct(id);
@@ -570,7 +641,15 @@ async function goChat(id) {
   if (signedInUser && !product.remote) { toast('샘플 상품이에요. 실제 상품에서 채팅을 시작해 주세요.'); return; }
   if (product.remote) {
     if (!signedInUser) { showAuthForm('login', '채팅하려면 먼저 로그인해 주세요.'); return; }
-    if (product.type === 'auction') { toast('경매 거래 채팅은 낙찰 후 열려요.'); return; }
+    if (product.type === 'auction') {
+      if (!state.chats.some(chat => chat.remote)) await loadRemoteChats();
+      const room = state.chats.find(chat => chat.remote && chat.roomType === 'PRIVATE_TRADE'
+        && chat.productId === product.id);
+      if (room) navigate(`#/chat/${room.id}`);
+      else toast(product.status === 'sold' ? '거래 채팅방을 불러오는 중이에요. 잠시 후 다시 시도해 주세요.'
+        : '경매 거래 채팅은 낙찰 후 열려요.');
+      return;
+    }
     try {
       const response = await fetch('/api/chat/rooms', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -592,6 +671,18 @@ document.addEventListener('click',event=>{
   if(!button) return;
   const {action,id}=button.dataset;
   if(action==='close') dialog.close();
+  if(action==='toggle-emoticons') {
+    emoticonTrayOpen=!emoticonTrayOpen;
+    button.setAttribute('aria-expanded',emoticonTrayOpen);
+    document.querySelector('#emoticon-tray').hidden=!emoticonTrayOpen;
+    const list=document.querySelector('#messages');
+    if(list) list.scrollTop=list.scrollHeight;
+  }
+  if(action==='send-emoticon') {
+    const room=state.chats.find(chat=>chat.id===document.querySelector('#chat-form')?.dataset.id);
+    const emoticon=EMOTICONS.find(item=>item.id===button.dataset.emoticon);
+    if(room && emoticon) sendChatContent(room,emoticonCode(emoticon));
+  }
   if(action==='auth-login') showAuthForm('login');
   if(action==='auth-signup') showAuthForm('signup');
   if(action==='auth-account' && signedInUser) {
@@ -628,13 +719,11 @@ document.addEventListener('click',event=>{
     const product=getProduct(route()[1]);
     input.value=Math.min(Number(input.value)+Number(button.dataset.amount),product.buyNow);
   }
-  if(action==='buy') {
-    if (getProduct(id)?.remote) toast('즉시구매는 서버 거래 기능 연결 후 사용할 수 있어요.');
-    else showBuyModal(id);
-  }
+  if(action==='buy') showBuyModal(id);
   if(action==='confirm-buy') {
     settleExpired();
     const product=getProduct(id);
+    if(product?.remote) {void buyRemoteNow(product,button);return;}
     if(product.status!=='open') {dialog.close();render();toast('이미 종료된 경매예요.');return;}
     if(product.seller==='나') {dialog.close();toast('내 상품은 구매할 수 없어요.');return;}
     finishAuction(product,'나',product.buyNow);dialog.close();goChat(id);toast('거래가 확정되어 1:1 채팅방이 열렸어요.');
@@ -691,8 +780,9 @@ document.addEventListener('submit',event=>{
   if(event.target.id==='chat-form') {
     event.preventDefault();const input=event.target.elements.message;const text=input.value.trim();if(!text)return;
     const room=state.chats.find(chat=>chat.id===event.target.dataset.id);
-    if (room?.remote) { input.value=''; void sendRemoteMessage(room, text); return; }
-    room.messages.push({sender:room.view,text,time:Date.now()});save();render();document.querySelector('[name="message"]').focus();
+    if (!room) return;
+    input.value='';sendChatContent(room,text);
+    if (!room.remote) document.querySelector('[name="message"]').focus();
   }
   if(event.target.id==='sell-form') {
     event.preventDefault();

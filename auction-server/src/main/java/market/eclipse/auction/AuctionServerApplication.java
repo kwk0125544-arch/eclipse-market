@@ -14,10 +14,21 @@ public final class AuctionServerApplication {
     private static final Map<Long, Auction> AUCTIONS = new ConcurrentHashMap<>();
     private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding();
     private static final JdbcChat PERSISTENT_CHAT = new JdbcChat();
+    private static final JdbcTrades TRADES = new JdbcTrades(AuctionServerApplication::publish);
+    /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
+    private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(System.getenv().getOrDefault("AUCTION_SERVER_PORT", "9100"));
         ExecutorService clients = Executors.newCachedThreadPool();
+        ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+        JdbcAuctionCloser closer = new JdbcAuctionCloser(AuctionServerApplication::publish);
+        if (closer.configured()) {
+            timer.scheduleWithFixedDelay(closer::closeDue, 1, 1, TimeUnit.SECONDS);
+            System.out.println("Auction closer checks for ended auctions every second");
+        } else {
+            System.err.println("DATABASE_* not set: auctions will not close automatically");
+        }
         try (ServerSocket listener = new ServerSocket(port, 50, InetAddress.getLoopbackAddress())) {
             System.out.printf("Eclipse Market auction server listening on %d%n", port);
             while (true) {
@@ -26,13 +37,35 @@ public final class AuctionServerApplication {
             }
         } finally {
             clients.shutdown();
+            timer.shutdown();
+        }
+    }
+
+    /** Sends an event to every subscribed connection; a broken connection is dropped. */
+    private static void publish(Map<String, Object> event) {
+        for (Link link : SUBSCRIBERS) {
+            try { link.send(event); }
+            catch (IOException broken) { SUBSCRIBERS.remove(link); }
+        }
+    }
+
+    /** One TCP connection. Replies (client thread) and pushed events (timer thread) share it, so writes are synchronized. */
+    private static final class Link {
+        private final BufferedWriter output;
+        Link(BufferedWriter output) { this.output = output; }
+        synchronized void send(Object message) throws IOException {
+            output.write(JSON.writeValueAsString(message));
+            output.newLine();
+            output.flush();
         }
     }
 
     private static void serve(Socket socket) {
+        Link link = null;
         try (socket;
              BufferedReader input = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter output = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+            link = new Link(output);
             String line;
             while ((line = input.readLine()) != null) {
                 Object answer;
@@ -42,11 +75,18 @@ public final class AuctionServerApplication {
                     String requestId = command.path("requestId").asText("");
                     answer = switch (type) {
                         case "PING" -> Map.of("type", "PONG", "requestId", requestId, "service", "auction-server");
+                        case "SUBSCRIBE" -> {
+                            SUBSCRIBERS.add(link);
+                            yield Map.of("type", "SUBSCRIBED", "requestId", requestId);
+                        }
                         case "AUCTION_REGISTER" -> register(command, requestId);
                         case "AUCTION_GET" -> state(command, requestId);
                         case "BID_PLACE" -> bid(command, requestId);
                         case "BID_PLACE_DB" -> PERSISTENT_BIDDING.place(command.path("auctionId").asLong(),
                                 command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
+                        case "BUY_NOW" -> TRADES.buyNow(command.path("auctionId").asLong(),
+                                command.path("buyerId").asText(""), requestId);
+                        case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);
                         case "CHAT_OPEN" -> PERSISTENT_CHAT.open(command.path("productId").asLong(),
                                 command.path("userId").asText(""), requestId);
                         case "CHAT_LIST" -> PERSISTENT_CHAT.list(command.path("userId").asText(""), requestId);
@@ -59,12 +99,12 @@ public final class AuctionServerApplication {
                 } catch (Exception invalid) {
                     answer = error("ERROR", "", "Invalid request");
                 }
-                output.write(JSON.writeValueAsString(answer));
-                output.newLine();
-                output.flush();
+                link.send(answer);
             }
         } catch (IOException disconnected) {
             System.err.println("Client disconnected: " + disconnected.getMessage());
+        } finally {
+            if (link != null) SUBSCRIBERS.remove(link);
         }
     }
 
