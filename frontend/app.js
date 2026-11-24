@@ -182,7 +182,9 @@ function setAccount(user) {
     void loadRemoteChats();
     void loadMyActivity(user.id);
   }
-  if (liveSocket) { liveSocket.close(); liveSocket = null; }
+  // The access cookie changes when a user signs in or out. Reconnect immediately
+  // so the server can associate this browser socket with the current account.
+  if (changedUser) restartLiveConnection();
 }
 
 async function loadMyActivity(userId) {
@@ -587,9 +589,12 @@ function applyBidEvent(event) {
 }
 const liveProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 let liveSocket;
+let liveReconnectTimer;
 function connectLiveBids() {
-  liveSocket = new WebSocket(`${liveProtocol}//${location.host}/api/ws`);
-  liveSocket.addEventListener('message', message => {
+  if (liveSocket && (liveSocket.readyState === WebSocket.CONNECTING || liveSocket.readyState === WebSocket.OPEN)) return;
+  const socket = new WebSocket(`${liveProtocol}//${location.host}/api/ws`);
+  liveSocket = socket;
+  socket.addEventListener('message', message => {
     try {
       const event = JSON.parse(message.data);
       if (event.type === 'BID_ACCEPTED') applyBidEvent(event);
@@ -601,16 +606,28 @@ function connectLiveBids() {
         void loadRemoteChats();
       }
       if (event.type === 'CHAT_MESSAGE') {
-        const room = state.chats.find(chat => chat.id === `server-room-${event.message.room_id}`);
-        if (room) {
-          void loadRemoteMessages(room);
-          void loadRemoteChats();
-        }
+        // loadRemoteChats rebuilds the room objects and then refreshes the active
+        // room's messages. Running both refreshes in parallel used to update an
+        // old room object, which made the message appear only after the next send.
+        void loadRemoteChats();
       }
     }
     catch { /* Ignore malformed events. */ }
   });
-  liveSocket.addEventListener('close', () => setTimeout(connectLiveBids, 3000));
+  socket.addEventListener('close', () => {
+    if (liveSocket !== socket) return;
+    liveSocket = null;
+    clearTimeout(liveReconnectTimer);
+    liveReconnectTimer = setTimeout(connectLiveBids, 1000);
+  });
+}
+
+function restartLiveConnection() {
+  clearTimeout(liveReconnectTimer);
+  const socket = liveSocket;
+  liveSocket = null;
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+  connectLiveBids();
 }
 connectLiveBids();
 function showBuyModal(id) {
