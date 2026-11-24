@@ -225,6 +225,18 @@ async function loadRemoteMessages(room) {
   } catch { toast('대화 내용을 불러올 수 없어요.'); }
 }
 
+let emoticonTrayOpen = false;
+function messageBody(text) {
+  const emoticon = findEmoticon(text);
+  return emoticon ? `<div class="emoticon-message">${emoticonArt(emoticon)}</div>` : `<p>${escapeHtml(text)}</p>`;
+}
+function sendChatContent(room, content) {
+  if (room.remote) { void sendRemoteMessage(room, content); return; }
+  room.messages.push({ sender: room.view, text: content, time: Date.now() });
+  save();
+  render();
+}
+
 async function sendRemoteMessage(room, content) {
   try {
     const response = await fetch(`/api/chat/rooms/${room.databaseId}/messages`, {
@@ -429,12 +441,12 @@ function renderChat(id) {
   const view = desktopRoom?.view||'buyer';
   app.innerHTML = `<section class="chat-shell ${room?'has-room':''}"><aside class="chat-sidebar"><h1>채팅</h1><p>취향이 이어지는 대화</p>${chats.length?chats.map(chat=>{
     const item=getProduct(chat.productId);const last=chat.messages.at(-1);
-    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.remote ? chat.otherName : chat.seller==='나'?'구매자':chat.seller)}</b><p>${escapeHtml(last?.text || chat.lastMessage || '대화를 시작해 보세요.')}</p></div></a>`;
+    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.remote ? chat.otherName : chat.seller==='나'?'구매자':chat.seller)}</b><p>${escapeHtml(emoticonPreview(last?.text || chat.lastMessage || '대화를 시작해 보세요.'))}</p></div></a>`;
   }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
   <div class="chat-content">${desktopRoom?`<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a><span class="avatar">${escapeHtml((desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자').slice(0,1))}</span><div><h2>${escapeHtml(desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자')}</h2><small>${product.type==='auction'?'낙찰 거래 전용 대화방':'상품 문의'}</small></div></div>
   <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${product.status==='sold'?'거래 확정':'판매 중'} ›</span></a>
-  <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''}"><p>${escapeHtml(message.text)}</p><time>${timeLabel(message.time)}</time></div>`).join('')}</div>
-  <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off"><button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>
+  <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''}">${messageBody(message.text)}<time>${timeLabel(message.time)}</time></div>`).join('')}</div>
+  <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><button class="emoticon-toggle" type="button" data-action="toggle-emoticons" aria-label="이모티콘" aria-expanded="${emoticonTrayOpen}" aria-controls="emoticon-tray"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg></button><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off"><button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>${emoticonTray(emoticonTrayOpen)}
   ${desktopRoom.remote ? '' : `<div class="demo-chat-note"><span>샘플 대화 · 현재 ${view==='buyer'?'구매자':'판매자'} 화면</span><button data-action="switch-chat" data-id="${desktopRoom.id}">${view==='buyer'?'판매자':'구매자'} 화면으로 체험</button></div>`}`:emptyState('새로운 거래의 시작','상품을 고르고 판매자와 이야기를 나눠보세요.')}</div></section>`;
   const messages = document.querySelector('#messages');
   if(messages) messages.scrollTop=messages.scrollHeight;
@@ -619,6 +631,18 @@ document.addEventListener('click',event=>{
   if(!button) return;
   const {action,id}=button.dataset;
   if(action==='close') dialog.close();
+  if(action==='toggle-emoticons') {
+    emoticonTrayOpen=!emoticonTrayOpen;
+    button.setAttribute('aria-expanded',emoticonTrayOpen);
+    document.querySelector('#emoticon-tray').hidden=!emoticonTrayOpen;
+    const list=document.querySelector('#messages');
+    if(list) list.scrollTop=list.scrollHeight;
+  }
+  if(action==='send-emoticon') {
+    const room=state.chats.find(chat=>chat.id===document.querySelector('#chat-form')?.dataset.id);
+    const emoticon=EMOTICONS.find(item=>item.id===button.dataset.emoticon);
+    if(room && emoticon) sendChatContent(room,emoticonCode(emoticon));
+  }
   if(action==='auth-login') showAuthForm('login');
   if(action==='auth-signup') showAuthForm('signup');
   if(action==='auth-account' && signedInUser) {
@@ -718,8 +742,9 @@ document.addEventListener('submit',event=>{
   if(event.target.id==='chat-form') {
     event.preventDefault();const input=event.target.elements.message;const text=input.value.trim();if(!text)return;
     const room=state.chats.find(chat=>chat.id===event.target.dataset.id);
-    if (room?.remote) { input.value=''; void sendRemoteMessage(room, text); return; }
-    room.messages.push({sender:room.view,text,time:Date.now()});save();render();document.querySelector('[name="message"]').focus();
+    if (!room) return;
+    input.value='';sendChatContent(room,text);
+    if (!room.remote) document.querySelector('[name="message"]').focus();
   }
   if(event.target.id==='sell-form') {
     event.preventDefault();
