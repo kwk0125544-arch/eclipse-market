@@ -92,6 +92,23 @@ async function signedInUser(request, response) {
   return user;
 }
 
+app.get('/api/event/mole/status', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const { data, error } = await createUserClient(readAccessToken(request)).rpc('mole_event_status');
+  if (error) return response.status(503).json({ error: '이벤트 상태를 확인할 수 없어요.' });
+  return response.json({ playedToday: Boolean(data) });
+});
+
+app.post('/api/event/mole/start', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const { data, error } = await createUserClient(readAccessToken(request)).rpc('mole_event_start');
+  if (error) return response.status(503).json({ error: '이벤트 참여를 시작할 수 없어요.' });
+  if (!data) return response.status(409).json({ error: '오늘은 이미 참여했어요. 내일 다시 도전해 주세요.' });
+  return response.json({ started: true });
+});
+
 function receiveProductImage(request, response, next) {
   productImageUpload(request, response, error => {
     if (!error) return next();
