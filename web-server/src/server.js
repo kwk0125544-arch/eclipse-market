@@ -591,6 +591,11 @@ function routeAuctionEvent(event) {
   if (event.type === 'CHAT_ROOM_CREATED') {
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_ROOM_CREATED', roomId: event.roomId }));
   }
+  if (event.type === 'OUTBID') {
+    // Only the person who was winning hears it; who outbid them stays private.
+    void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'OUTBID',
+      auctionId: event.auctionId, title: event.title, currentPrice: event.currentPrice }));
+  }
   if (event.type === 'LIKED_AUCTION_ENDING') {
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'LIKED_AUCTION_ENDING',
       auctionId: event.auctionId, title: event.title, endsAt: event.endsAt }));

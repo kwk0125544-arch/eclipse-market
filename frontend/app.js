@@ -736,6 +736,9 @@ function connectLiveBids() {
         const product = state.products.find(item => item.remote && item.databaseId === Number(event.productId));
         if (product) { product.likes = Number(event.count); updateLikeUI(product.id); }
       }
+      if (event.type === 'OUTBID') {
+        toast(`"${event.title}" 경매에서 입찰가가 밀렸어요. 현재 ${money(Number(event.currentPrice))}원`);
+      }
       if (event.type === 'LIKED_AUCTION_ENDING' && !announcedEndings.has(event.auctionId)) {
         announcedEndings.add(event.auctionId); // Both team servers may announce it; show it once.
         toast(`찜한 경매 "${event.title}"이(가) 1분 안에 끝나요!`);

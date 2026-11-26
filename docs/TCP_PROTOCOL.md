@@ -32,6 +32,8 @@
 
 웹 서버가 로그인 쿠키를 Supabase Auth로 검증한 뒤 `BID_PLACE_DB`를 Java 서버에 보냅니다. 필드는 `requestId`, `auctionId`, `bidderId`, `amount`입니다. Java 서버는 PostgreSQL에서 해당 경매 행을 `FOR UPDATE`로 잠그고 최저가·판매자·마감 시각을 검사한 후 `bids` 삽입과 `auctions` 최고가 및 버전 갱신을 한 트랜잭션으로 커밋합니다. 성공 응답 `BID_ACCEPTED`는 웹 서버가 WebSocket으로 브라우저에 전달합니다.
 
+같은 잠금 안에서 직전 최고 입찰자를 찾아 두고, 커밋 후 다른 사람이 더 높게 불렀으면 그 사람에게만 `OUTBID`를 보냅니다(자기 입찰을 스스로 올린 경우는 보내지 않습니다). 즉시구매 가격이 없는 경매는 입찰가 상한이 없습니다.
+
 DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.env`에 설정되어야 합니다. Java 서버는 루프백 주소에서만 TCP를 수신합니다. 메모리 명령은 시안 테스트용이며 DB 입찰과 상태를 공유하지 않습니다.
 
 ## 1:1 일반 거래 채팅
@@ -75,6 +77,7 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
     {"type":"CHAT_ROOM_CREATED","roomId":7,"memberIds":["판매자 ID"]}
     {"type":"FAVORITE_COUNT","productId":12,"count":3}
     {"type":"VIEW_COUNT","productId":12,"count":41}
+    {"type":"OUTBID","auctionId":12,"title":"...","currentPrice":220000,"memberIds":["직전 최고 입찰자 ID"]}
     {"type":"LIKED_AUCTION_ENDING","auctionId":12,"title":"...","endsAt":"...","memberIds":["..."]}
 
 웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.

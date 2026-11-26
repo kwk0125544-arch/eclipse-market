@@ -42,6 +42,19 @@ final class JdbcBidding {
                     for (String key : List.of("auctionId", "currentPrice", "version", "endsAt", "extended"))
                         event.put(key, result.get(key));
                     events.accept(event); // Every server's browsers update the price.
+
+                    // The person who was winning until now hears that someone bid higher.
+                    Object previousLeader = result.remove("previousLeaderId");
+                    Object title = result.remove("title");
+                    if (previousLeader != null) {
+                        Map<String, Object> outbid = new HashMap<>();
+                        outbid.put("type", "OUTBID");
+                        outbid.put("auctionId", result.get("auctionId"));
+                        outbid.put("title", title);
+                        outbid.put("currentPrice", result.get("currentPrice"));
+                        outbid.put("memberIds", List.of(previousLeader));
+                        events.accept(outbid);
+                    }
                 }
                 else connection.rollback();
                 return result;
@@ -56,7 +69,7 @@ final class JdbcBidding {
 
     private Map<String, Object> placeLocked(Connection connection, long id, UUID bidder, long amount, String requestId)
             throws SQLException {
-        String query = "select a.current_price,a.start_price,a.bid_increment,a.buy_now_price,a.ends_at,a.version,a.status,p.seller_id "
+        String query = "select a.current_price,a.start_price,a.bid_increment,a.buy_now_price,a.ends_at,a.version,a.status,p.seller_id,p.title "
                 + "from public.auctions a join public.products p on p.id=a.product_id where a.product_id=? for update of a";
         try (PreparedStatement statement = connection.prepareStatement(query)) {
             statement.setLong(1, id);
@@ -70,12 +83,23 @@ final class JdbcBidding {
                 long minimum = version == 0 ? row.getLong("start_price")
                         : Math.addExact(row.getLong("current_price"), row.getLong("bid_increment"));
                 long buyNow = row.getLong("buy_now_price");
-                if (amount < minimum || amount >= buyNow) {
+                boolean hasBuyNow = !row.wasNull(); // Without a buy-now price there is no upper limit.
+                if (amount < minimum || (hasBuyNow && amount >= buyNow)) {
                     Map<String, Object> rejected = reject(requestId, "Bid below minimum or at buy-now price");
                     rejected.put("minimum", minimum);
                     return rejected;
                 }
+                String title = row.getString("title");
                 Instant end = row.getTimestamp("ends_at").toInstant();
+                // Read while the auction row is locked, so no other bid can slip in between.
+                UUID previousLeader = null;
+                try (PreparedStatement leader = connection.prepareStatement(
+                        "select bidder_id from public.bids where auction_id=? order by amount desc, id desc limit 1")) {
+                    leader.setLong(1, id);
+                    try (ResultSet top = leader.executeQuery()) {
+                        if (top.next()) previousLeader = top.getObject(1, UUID.class);
+                    }
+                }
                 boolean extended = end.toEpochMilli() - now.toEpochMilli() <= 3000;
                 if (extended) end = now.plusSeconds(10);
                 try (PreparedStatement insert = connection.prepareStatement(
@@ -93,6 +117,11 @@ final class JdbcBidding {
                 accepted.put("auctionId", id); accepted.put("currentPrice", amount);
                 accepted.put("version", version + 1); accepted.put("endsAt", end.toString());
                 accepted.put("extended", extended); accepted.put("leaderId", bidder.toString());
+                // Raising your own top bid does not count as being outbid.
+                if (previousLeader != null && !previousLeader.equals(bidder)) {
+                    accepted.put("previousLeaderId", previousLeader.toString());
+                    accepted.put("title", title);
+                }
                 return accepted;
             }
         }
