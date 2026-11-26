@@ -95,6 +95,8 @@ public final class AuctionServerApplication {
                         case "BID_PLACE" -> bid(command, requestId);
                         case "BID_PLACE_DB" -> PERSISTENT_BIDDING.place(command.path("auctionId").asLong(),
                                 command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
+                        case "BID_HISTORY" -> PERSISTENT_BIDDING.history(command.path("auctionId").asLong(),
+                                command.path("userId").asText(""), requestId);
                         case "BUY_NOW" -> TRADES.buyNow(command.path("auctionId").asLong(),
                                 command.path("buyerId").asText(""), requestId);
                         case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);

@@ -320,7 +320,23 @@ app.post('/api/auctions/:id/bids', async (request, response) => {
       .json({ error: message, minimum: result.minimum });
   }
   // Java announces BID_ACCEPTED to every server (routeAuctionEvent sends it to the browsers).
-  return response.status(201).json({ bid: result });
+  const { leaderId, ...bid } = result;
+  return response.status(201).json({ bid: { ...bid, mine: true } });
+});
+
+// Bid history with masked nicknames; "mine" marks the signed-in user's own bids.
+app.get('/api/auctions/:id/bids', async (request, response) => {
+  const id = Number(request.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return response.sendStatus(400);
+  const token = readAccessToken(request);
+  const user = token && supabase ? await userFromToken(token).catch(() => null) : null;
+  try {
+    const result = await requestAuctionServer({ type: 'BID_HISTORY', requestId: randomUUID(), auctionId: id, userId: user?.id || '' });
+    if (result.type !== 'BID_HISTORY') return response.status(503).json({ error: '입찰 기록을 불러올 수 없어요.' });
+    return response.json({ bids: result.bids, bidderCount: result.bidderCount });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
 });
 
 app.post('/api/auctions/:id/buy-now', async (request, response) => {
@@ -579,7 +595,18 @@ webSockets.on('connection', (socket, request) => {
 // Events the Java server pushes on its own (not replies to a request), routed to the right browsers.
 // They may come from either team member's server: Java shares them through the database channel.
 function routeAuctionEvent(event) {
-  if (event.type === 'BID_ACCEPTED' || event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT') {
+  if (event.type === 'BID_ACCEPTED') {
+    // Everyone sees the new bid; only the bidder's own screens get mine=true. The account id stays here.
+    const { bidderId, ...publicEvent } = event;
+    void Promise.all([...clients].map(async client => {
+      if (client.readyState !== WebSocket.OPEN) return;
+      const userId = await socketUserId(client);
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(JSON.stringify({ ...publicEvent, mine: Boolean(userId && userId === bidderId) }));
+      }
+    }));
+  }
+  if (event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT') {
     const message = JSON.stringify(event);
     for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
   }

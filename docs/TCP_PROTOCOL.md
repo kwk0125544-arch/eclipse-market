@@ -34,6 +34,10 @@
 
 같은 잠금 안에서 직전 최고 입찰자를 찾아 두고, 커밋 후 다른 사람이 더 높게 불렀으면 그 사람에게만 `OUTBID`를 보냅니다(자기 입찰을 스스로 올린 경우는 보내지 않습니다). 즉시구매 가격이 없는 경매는 입찰가 상한이 없습니다.
 
+`BID_ACCEPTED`에는 `bidId`, `bidder`(가린 닉네임, 예: `울*라`), `at`(입찰 시각)도 들어 있어 화면이 입찰 기록에 한 줄을 바로 추가합니다. 채널 이벤트에는 `bidderId`도 들어 있지만, 웹 서버가 이것으로 입찰한 본인 화면에만 `mine: true`를 붙이고 브라우저로 보내기 전에 지웁니다.
+
+입찰 기록 조회 `BID_HISTORY`: `requestId`, `auctionId`, `userId`(로그아웃 상태면 빈 문자열). 응답 `BID_HISTORY`는 `bids`(금액 높은 순 최대 50개, 각 항목 `id`, `bidder`, `mine`, `amount`, `at`)와 참여자 수 `bidderCount`입니다. 닉네임은 Java 서버에서 첫 글자와 마지막 글자만 남기고 가리므로 실제 닉네임은 브라우저로 가지 않습니다. 웹 서버 API: `GET /api/auctions/:id/bids`.
+
 DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.env`에 설정되어야 합니다. Java 서버는 루프백 주소에서만 TCP를 수신합니다. 메모리 명령은 시안 테스트용이며 DB 입찰과 상태를 공유하지 않습니다.
 
 ## 1:1 일반 거래 채팅

@@ -522,9 +522,51 @@ function renderHome(page) {
     ${products.length>shownCount?'<button class="btn load-more" data-action="more">상품 더 보기</button>':''}</section>
     ${!isLikes?`<aside class="intro-banner"><div><h3>잠들어 있던 물건에, 새로운 시작을.</h3><p>정해진 가격으로 판매하거나, 경매로 새로운 가치를 발견하세요.</p></div><a href="#/sell">내 상품 판매하기 &nbsp; →</a></aside>`:''}`;
 }
+// Real auctions: bid history from the server, nicknames already masked there (울*라). databaseId -> history
+const bidHistory = new Map();
+const loadingHistory = new Set();
+function bidsOf(product) {
+  return product.remote ? (bidHistory.get(product.databaseId)?.bids || []) : product.bids;
+}
 function bidsTable(product) {
-  if (!product.bids.length) return '<p class="helper">아직 입찰이 없어요. 첫 번째 입찰자가 되어보세요.</p>';
-  return `<table class="bid-table"><thead><tr><th>입찰자</th><th>입찰 금액</th><th>시간</th></tr></thead><tbody>${product.bids.slice(0,7).map(bid=>`<tr><td>${escapeHtml(bid.name)}${bid.name==='나'?' <span class="tag red">나</span>':''}</td><td>${money(bid.amount)}원</td><td>${timeLabel(bid.time)}</td></tr>`).join('')}</tbody></table>`;
+  const bids = bidsOf(product);
+  if (!bids.length) {
+    const loading = product.remote && (product.count || 0) > 0 && !bidHistory.has(product.databaseId);
+    return `<p class="helper">${loading ? '입찰 기록을 불러오는 중이에요.' : '아직 입찰이 없어요. 첫 번째 입찰자가 되어보세요.'}</p>`;
+  }
+  return `<table class="bid-table"><thead><tr><th>입찰자</th><th>입찰 금액</th><th>시간</th></tr></thead><tbody>${bids.slice(0,7).map(bid=>`<tr><td>${escapeHtml(bid.name)}${bid.mine||bid.name==='나'?' <span class="tag red">나</span>':''}</td><td>${money(bid.amount)}원</td><td>${timeLabel(bid.time)}</td></tr>`).join('')}</tbody></table>`;
+}
+function bidPanel(product) {
+  const people = product.remote ? bidHistory.get(product.databaseId)?.bidderCount : new Set(product.bids.map(bid => bid.name)).size;
+  return `<h2>입찰 내역 <span class="tag red">${product.count||product.bids.length}</span>${people ? `<small class="bid-people">참여 ${people}명</small>` : ''}</h2>${bidsTable(product)}`;
+}
+function showBidPanel(product) {
+  const panel = document.querySelector(`#bid-panel[data-id="${product.id}"]`);
+  if (panel) panel.innerHTML = bidPanel(product); // Only this panel, so a half-typed bid amount stays.
+}
+async function loadBidHistory(product) {
+  if (loadingHistory.has(product.databaseId)) return;
+  loadingHistory.add(product.databaseId);
+  try {
+    const reply = await fetch(`/api/auctions/${product.databaseId}/bids`).then(response => response.ok ? response.json() : null);
+    if (!reply) return;
+    bidHistory.set(product.databaseId, {
+      bidderCount: Number(reply.bidderCount),
+      bids: reply.bids.map(bid => ({ id: bid.id, name: bid.bidder, mine: bid.mine, amount: Number(bid.amount), time: new Date(bid.at).getTime() }))
+    });
+    showBidPanel(product);
+  } catch { /* The panel keeps its last state; opening the page again retries. */ }
+  finally { loadingHistory.delete(product.databaseId); }
+}
+function addBidToHistory(event) {
+  const product = getProduct(`db-${event.auctionId}`);
+  const history = product && bidHistory.get(product.databaseId);
+  if (!history || event.bidId == null || history.bids.some(bid => bid.id === Number(event.bidId))) return;
+  history.bids.unshift({ id: Number(event.bidId), name: event.bidder, mine: Boolean(event.mine),
+    amount: Number(event.currentPrice), time: new Date(event.at).getTime() });
+  history.bids.sort((a, b) => b.amount - a.amount || b.id - a.id);
+  // The new row shows at once; the participant count is checked with the server right after.
+  if (route()[0] === 'product' && route()[1] === product.id) void loadBidHistory(product);
 }
 function renderDetail(id) {
   const product = getProduct(id);
@@ -547,7 +589,7 @@ function renderDetail(id) {
   auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" max="${product.buyNow}" step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts"><button type="button" data-action="increment" data-amount="5000">+5,000원</button><button type="button" data-action="increment" data-amount="10000">+10,000원</button><button type="button" data-action="increment" data-amount="50000">+50,000원</button></div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button><button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
   `<div class="action-row"><button class="btn heart-btn ${isLiked(id)?'liked':''}" data-action="like" data-id="${id}" aria-label="${isLiked(id)?'찜 해제':'찜하기'}" aria-pressed="${isLiked(id)}">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
   ${auction&&!closed&&!product.remote?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
-  <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div><div class="panel"><h2>${auction?`입찰 내역 <span class="tag red">${product.count||product.bids.length}</span>`:'거래 안내'}</h2>${auction?bidsTable(product):'<p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p>'}</div></section>`;
+  <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div>${auction?`<div class="panel" id="bid-panel" data-id="${product.id}">${bidPanel(product)}</div>`:`<div class="panel"><h2>거래 안내</h2><p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p></div>`}</section>`;
 }
 function ensureChat(product) {
   const existing = state.chats.find(chat=>chat.productId===product.id);
@@ -625,7 +667,10 @@ function render() {
     renderDetail(id);
     const product = getProduct(id);
     // Real products may still be loading; count the view once they are on screen.
-    if (product && pendingView === id) { pendingView = null; recordView(product); }
+    if (product && pendingView === id) {
+      pendingView = null; recordView(product);
+      if (product.remote && product.type === 'auction') void loadBidHistory(product); // Fresh each time the page opens.
+    }
   }
   else if (page==='chat') renderChat(id);
   else if (page==='sell') renderSell();
@@ -708,6 +753,7 @@ function applyAuctionClosed(event) {
   else if (!event.youWon && !event.youSold && route()[1] === product.id) toast('경매가 종료되었어요.');
 }
 function applyBidEvent(event) {
+  addBidToHistory(event);
   const product = getProduct(`db-${event.auctionId}`);
   if (!product?.remote || Number(event.version) <= (product.version || 0)) return;
   product.price = Number(event.currentPrice);

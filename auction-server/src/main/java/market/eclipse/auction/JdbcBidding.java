@@ -39,8 +39,11 @@ final class JdbcBidding {
                     connection.commit();
                     Map<String, Object> event = new HashMap<>();
                     event.put("type", "BID_ACCEPTED");
-                    for (String key : List.of("auctionId", "currentPrice", "version", "endsAt", "extended"))
+                    for (String key : List.of("auctionId", "currentPrice", "version", "endsAt", "extended",
+                            "bidId", "bidder", "at"))
                         event.put(key, result.get(key));
+                    // Web servers use this to mark "나" for the bidder, then drop it before it reaches browsers.
+                    event.put("bidderId", bidder.toString());
                     events.accept(event); // Every server's browsers update the price.
 
                     // The person who was winning until now hears that someone bid higher.
@@ -102,10 +105,22 @@ final class JdbcBidding {
                 }
                 boolean extended = end.toEpochMilli() - now.toEpochMilli() <= 3000;
                 if (extended) end = now.plusSeconds(10);
+                long bidId;
+                Instant bidAt;
                 try (PreparedStatement insert = connection.prepareStatement(
-                        "insert into public.bids(auction_id,bidder_id,amount) values (?,?,?)")) {
+                        "insert into public.bids(auction_id,bidder_id,amount) values (?,?,?) returning id, created_at")) {
                     insert.setLong(1, id); insert.setObject(2, bidder); insert.setLong(3, amount);
-                    insert.executeUpdate();
+                    try (ResultSet saved = insert.executeQuery()) {
+                        saved.next();
+                        bidId = saved.getLong(1);
+                        bidAt = saved.getTimestamp(2).toInstant();
+                    }
+                }
+                String nickname = null;
+                try (PreparedStatement profile = connection.prepareStatement(
+                        "select nickname from public.profiles where id=?")) {
+                    profile.setObject(1, bidder);
+                    try (ResultSet found = profile.executeQuery()) { if (found.next()) nickname = found.getString(1); }
                 }
                 try (PreparedStatement update = connection.prepareStatement(
                         "update public.auctions set current_price=?,ends_at=?,version=version+1 where product_id=?")) {
@@ -117,6 +132,7 @@ final class JdbcBidding {
                 accepted.put("auctionId", id); accepted.put("currentPrice", amount);
                 accepted.put("version", version + 1); accepted.put("endsAt", end.toString());
                 accepted.put("extended", extended); accepted.put("leaderId", bidder.toString());
+                accepted.put("bidId", bidId); accepted.put("bidder", mask(nickname)); accepted.put("at", bidAt.toString());
                 // Raising your own top bid does not count as being outbid.
                 if (previousLeader != null && !previousLeader.equals(bidder)) {
                     accepted.put("previousLeaderId", previousLeader.toString());
@@ -125,6 +141,65 @@ final class JdbcBidding {
                 return accepted;
             }
         }
+    }
+
+    /**
+     * Bid history of one auction, highest first. Nicknames are masked here, on the server,
+     * so real names never reach the browser; "mine" marks the asking user's own bids.
+     */
+    Map<String, Object> history(long auctionId, String userText, String requestId) {
+        if (auctionId <= 0) return reject(requestId, "Invalid auction");
+        UUID viewer = null;
+        if (userText != null && !userText.isBlank()) {
+            try { viewer = UUID.fromString(userText); }
+            catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid user"); }
+        }
+        String sql = "select b.id, b.bidder_id, b.amount, b.created_at, p.nickname "
+                + "from public.bids b left join public.profiles p on p.id = b.bidder_id "
+                + "where b.auction_id = ? order by b.amount desc, b.id desc limit 50";
+        try (Connection connection = Db.connect()) {
+            List<Map<String, Object>> bids = new java.util.ArrayList<>();
+            try (PreparedStatement query = connection.prepareStatement(sql)) {
+                query.setLong(1, auctionId);
+                try (ResultSet row = query.executeQuery()) {
+                    while (row.next()) {
+                        Map<String, Object> bid = new HashMap<>();
+                        bid.put("id", row.getLong("id"));
+                        bid.put("bidder", mask(row.getString("nickname")));
+                        bid.put("mine", viewer != null && viewer.equals(row.getObject("bidder_id", UUID.class)));
+                        bid.put("amount", row.getLong("amount"));
+                        bid.put("at", row.getTimestamp("created_at").toInstant().toString());
+                        bids.add(bid);
+                    }
+                }
+            }
+            long bidders;
+            try (PreparedStatement count = connection.prepareStatement(
+                    "select count(distinct bidder_id) from public.bids where auction_id = ?")) {
+                count.setLong(1, auctionId);
+                try (ResultSet row = count.executeQuery()) { row.next(); bidders = row.getLong(1); }
+            }
+            Map<String, Object> result = new HashMap<>();
+            result.put("type", "BID_HISTORY");
+            result.put("requestId", requestId);
+            result.put("auctionId", auctionId);
+            result.put("bids", bids);
+            result.put("bidderCount", bidders);
+            return result;
+        } catch (SQLException unavailable) {
+            return reject(requestId, "Database unavailable");
+        }
+    }
+
+    /** "울라라" -> "울*라", "맛집" -> "맛*", "a" -> "*". Counts characters, not bytes, so Korean works. */
+    static String mask(String nickname) {
+        if (nickname == null || nickname.isBlank()) return "익명";
+        int[] letters = nickname.strip().codePoints().toArray();
+        if (letters.length == 1) return "*";
+        StringBuilder masked = new StringBuilder().appendCodePoint(letters[0]);
+        if (letters.length == 2) return masked.append('*').toString();
+        masked.append("*".repeat(letters.length - 2));
+        return masked.appendCodePoint(letters[letters.length - 1]).toString();
     }
 
     private static Map<String, Object> reject(String requestId, String message) {
