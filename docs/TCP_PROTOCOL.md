@@ -88,7 +88,7 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
     {"type":"OUTBID","auctionId":12,"title":"...","currentPrice":220000,"memberIds":["직전 최고 입찰자 ID"]}
     {"type":"LIKED_AUCTION_ENDING","auctionId":12,"title":"...","endsAt":"...","memberIds":["..."]}
 
-웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`, `MOLE_CLEARED`, `PRODUCT_PROMOTED`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.
+웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`, `MOLE_CLEARED`, `PRODUCT_PROMOTED`, `PRODUCT_UPDATED`, `PRODUCT_REMOVED`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.
 
 ## 찜
 
@@ -133,3 +133,15 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - `MOLE_STAGE_START`: `requestId`, `userId`, `stage`(2~5). 앞 단계가 인정된 뒤에만 시작됩니다. 거절: `Stage not ready`.
 - `MOLE_STAGE_CLEAR`: `requestId`, `userId`, `stage`(1~5). 응답 `MOLE_STAGE_CLEARED`(`nextStage`) 또는 5단계면 `MOLE_EVENT_CLEARED`(`unlockedEmoticons`, `points`, `balance`). 계정의 첫 클리어에는 두더지 이모티콘을 해금하고, 그다음 클리어부터 하루 한 번 300포인트를 지급합니다. 클리어하면 `MOLE_CLEARED`(가린 닉네임 `player`)를 모든 서버에 보냅니다. 거절: `Too fast`(`shortestMs` 포함), `Stage not ready`.
 - 웹 서버 API: `POST /api/event/mole/start`, `POST /api/event/mole/stage/:stage/start`, `POST /api/event/mole/stage/:stage/clear`.
+
+
+## 상품 수정과 내리기
+
+판매자는 판매 중인 일반 상품을 언제든 수정하거나 내릴 수 있습니다. 경매는 **입찰이 한 건도 없을 때만** 제목, 설명, 사진, 카테고리, 상품 상태, 시작가, 즉시구매가를 수정하거나 내릴 수 있습니다. 입찰이 들어온 뒤에 물건을 바꿔치기하는 사기를 막기 위해서입니다. 판매 방식과 경매 시간은 바꿀 수 없습니다.
+
+Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 없는지 확인합니다. 입찰도 같은 경매 행을 잠그므로, 입찰과 수정이 동시에 와도 둘 중 하나만 성공합니다(입찰이 먼저면 수정은 `Has bids`로 거절).
+
+- `PRODUCT_UPDATE`: `requestId`, `userId`, `productId`, `title`, `description`, `category`, `condition`, `price`, `buyNow`(경매만), `imagePath`(새 사진이 있을 때만). 응답 `PRODUCT_UPDATED`. 웹 서버 API: `PUT /api/products/:id` (등록과 같은 폼, 사진은 선택).
+- `PRODUCT_CANCEL`: `requestId`, `userId`, `productId`. 상품과 경매를 `CANCELLED`로 바꿉니다. 응답 `PRODUCT_REMOVED`. 웹 서버 API: `DELETE /api/products/:id`.
+- 거절 `PRODUCT_REJECTED`: `Has bids`, `Not your product`, `Product closed`, `Product not found`, `Invalid auction prices`, `Invalid product`.
+- 성공하면 `PRODUCT_UPDATED` 또는 `PRODUCT_REMOVED`(`productId`)를 모든 서버에 보내고, 화면은 상품 목록을 다시 불러옵니다.

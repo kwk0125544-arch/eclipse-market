@@ -21,6 +21,7 @@ public final class AuctionServerApplication {
     private static final JdbcViews VIEWS = new JdbcViews(AuctionServerApplication::publish);
     private static final JdbcPoints POINTS = new JdbcPoints(AuctionServerApplication::publish);
     private static final JdbcMole MOLE = new JdbcMole(AuctionServerApplication::publish);
+    private static final JdbcProducts PRODUCTS = new JdbcProducts(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
@@ -109,6 +110,14 @@ public final class AuctionServerApplication {
                                 command.path("stage").asInt(), requestId);
                         case "MOLE_STAGE_CLEAR" -> MOLE.stageClear(command.path("userId").asText(""),
                                 command.path("stage").asInt(), requestId);
+                        case "PRODUCT_UPDATE" -> PRODUCTS.update(command.path("userId").asText(""),
+                                command.path("productId").asLong(), command.path("title").asText(""),
+                                command.path("description").asText(""), command.path("category").asText(""),
+                                command.path("condition").asText(""), command.path("price").asLong(),
+                                command.hasNonNull("buyNow") ? command.path("buyNow").asLong() : null,
+                                command.hasNonNull("imagePath") ? command.path("imagePath").asText() : null, requestId);
+                        case "PRODUCT_CANCEL" -> PRODUCTS.cancel(command.path("userId").asText(""),
+                                command.path("productId").asLong(), requestId);
                         case "BUY_NOW" -> TRADES.buyNow(command.path("auctionId").asLong(),
                                 command.path("buyerId").asText(""), requestId);
                         case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);
