@@ -172,7 +172,7 @@ async function loadRemoteProducts() {
   state.products = [...remoteProducts, ...state.products.filter(product => !product.remote)];
   await loadRemoteFavorites();
   save();
-  render();
+  if (route()[0] !== 'sell') render(); // Do not wipe a listing form that is being filled in.
 }
 function save() {
   try { localStorage.setItem(storageKey,JSON.stringify(state)); }
@@ -355,9 +355,10 @@ async function sendRemoteMessage(room, content) {
 async function submitListing(form) {
   if (!requireLogin('상품을 등록하려면 먼저 로그인해 주세요.')) return;
   const data = new FormData(form);
-  const auction = data.get('type') === 'auction';
+  const editing = form.dataset.edit;
+  const auction = editing ? !document.querySelector('#auction-fields').hidden : data.get('type') === 'auction';
   const payload = new FormData();
-  payload.set('type', data.get('type'));
+  payload.set('type', auction ? 'auction' : 'sale');
   payload.set('title', data.get('title').trim());
   payload.set('category', data.get('category'));
   payload.set('condition', conditionCodes[data.get('condition')]);
@@ -374,8 +375,8 @@ async function submitListing(form) {
   submit.disabled = true;
   submit.textContent = '등록 중…';
   try {
-    const response = await fetch('/api/products', {
-      method: 'POST',
+    const response = await fetch(editing ? `/api/products/${editing}` : '/api/products', {
+      method: editing ? 'PUT' : 'POST',
       body: payload
     });
     const result = await response.json();
@@ -387,8 +388,8 @@ async function submitListing(form) {
     draftImage = '';
     draftFile = null;
     await loadRemoteProducts();
-    navigate(`#/product/db-${result.id}`);
-    toast('상품이 Supabase에 등록되었어요.');
+    navigate(`#/product/db-${editing || result.id}`);
+    toast(editing ? '상품 정보를 수정했어요.' : '상품이 Supabase에 등록되었어요.');
   } catch {
     toast('서버에 연결할 수 없어요. 다시 시도해 주세요.');
   } finally {
@@ -605,7 +606,7 @@ function renderDetail(id) {
   ${auction?`<div class="auction-clock"><span>${icon('clock')} ${closed?'경매가 종료되었어요':'경매 마감까지'}</span><b data-timer="${id}">${remaining(product)}</b></div>`:''}
   <dl class="facts">${auction?`<dt>즉시구매가</dt><dd>${product.buyNow?`${money(product.buyNow)}원`:'없음'}</dd><dt>입찰 단위</dt><dd>${money(bidStep(product))}원 이상</dd>`:''}<dt>상품 상태</dt><dd>${product.condition}</dd><dt>배송 방법</dt><dd>전국 택배 · 배송비는 판매자와 협의</dd></dl>
   ${closed?`<div class="success-box">${product.status==='sold'?`${eligible?'거래가 확정되었어요.':'다른 구매자와 거래가 확정되었어요.'}<br>${eligible?'전용 채팅방에서 배송과 거래 일정을 이야기하세요.':'다른 경매 상품을 둘러보세요.'}`:'입찰 없이 경매가 마감되었어요.'}</div>${product.status==='sold'&&eligible?`<button class="btn primary" data-action="chat" data-id="${id}">거래 채팅방으로 이동 ${icon('arrow')}</button>`:`<a class="btn" href="#/auction">다른 경매 둘러보기</a>`}`:
-  own?`<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>${product.remote&&!closed?promoteButtons(product):''}`:
+  own?`<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>${product.remote&&!closed?ownerButtons(product)+promoteButtons(product):''}`:
   auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" ${product.buyNow?`max="${product.buyNow}"`:''} step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts">${[1,2,10].map(times=>`<button type="button" data-action="increment" data-amount="${bidStep(product)*times}">+${money(bidStep(product)*times)}원</button>`).join('')}</div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button>${product.buyNow?`<button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button>`:''}<button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
   `<div class="action-row"><button class="btn heart-btn ${isLiked(id)?'liked':''}" data-action="like" data-id="${id}" aria-label="${isLiked(id)?'찜 해제':'찜하기'}" aria-pressed="${isLiked(id)}">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
   ${auction&&!closed&&!product.remote?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
@@ -647,14 +648,67 @@ function renderChat(id) {
   const messages = document.querySelector('#messages');
   if(messages) messages.scrollTop=messages.scrollHeight;
 }
-function renderSell() {
+function renderSell(edit = null) {
+  if (edit && !editableProduct(edit)) {
+    app.innerHTML = emptyState('수정할 수 없는 상품이에요', edit && hasBids(edit) ? '입찰이 들어온 경매는 사기를 막기 위해 수정할 수 없어요.' : '내가 등록한 판매 중인 상품만 수정할 수 있어요.', '상품 보기');
+    return;
+  }
   app.innerHTML = `<div class="sell-form"><div class="page-title"><h1>어떤 물건을 판매하시나요?</h1><p>좋은 물건에 새로운 주인을 찾아주세요.</p></div><form id="sell-form">
   <section class="form-section"><h2>판매 방식</h2><div class="type-options"><label class="type-option"><input type="radio" name="type" value="sale" checked>일반 거래<small>정해진 가격으로 판매해요</small></label><label class="type-option"><input type="radio" name="type" value="auction">실시간 경매<small>입찰을 통해 새로운 가치를 발견해요</small></label></div></section>
   <section class="form-section"><h2>상품 사진 <span class="helper">1장</span></h2><label class="upload-box" id="upload-preview">${icon('camera')}<span>사진 등록</span><input type="file" id="photo" accept="image/jpeg,image/png,image/webp" aria-label="상품 사진 업로드"></label><p class="helper">JPG, PNG, WEBP · 최대 5MB<br>사진 없이 등록하면 기본 상품 이미지가 표시돼요.</p></section>
   <section class="form-section"><h2>상품 정보</h2><label class="field">상품명<input name="title" required maxlength="80" placeholder="브랜드, 상품명, 모델명을 적어주세요"></label><div class="form-grid"><label class="field">카테고리<select name="category" required><option value="">카테고리 선택</option>${categories.slice(1).map(([name])=>`<option>${name}</option>`).join('')}</select></label><label class="field">상품 상태<select name="condition"><option>거의 새 상품</option><option>사용감 적음</option><option>사용감 있음</option></select></label></div><label class="field">상품 설명<textarea name="description" required maxlength="2000" placeholder="사용 기간, 구성품, 상태 등 구매자에게 알려줄 내용을 적어주세요."></textarea></label></section>
   <section class="form-section"><h2 id="price-title">판매 가격</h2><label class="field"><span id="price-label">가격 (원)</span><input type="number" name="price" required min="1000" max="10000000000" step="1000" placeholder="예) 50000" inputmode="numeric"></label>
-  <div id="auction-fields" hidden><div class="form-grid"><label class="field">즉시구매가 (원)<input type="number" name="buyNow" min="1000" max="10000000000" step="1000" placeholder="예) 150000"></label><label class="field">경매 진행 시간<select name="duration"><option value="86400">24시간</option><option value="259200">3일</option><option value="604800">7일</option><option value="60">1분 · 시안 체험용</option></select></label></div><p class="helper">최소 입찰 단위는 5,000원이에요. 마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.</p></div></section>
+  <div id="auction-fields" hidden><div class="form-grid"><label class="field">즉시구매가 (원)<input type="number" name="buyNow" min="1000" max="10000000000" step="1000" placeholder="예) 150000"></label><label class="field">경매 진행 시간<select name="duration"><option value="86400">24시간</option><option value="259200">3일</option><option value="604800">7일</option><option value="60">1분 · 시안 체험용</option></select></label></div><p class="helper">최소 입찰 단위는 5,000원부터 시작해 가격이 오를수록 커져요. 마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.</p></div></section>
   <p class="notice-inline">상품 정보와 사진은 계정에 연결되어 Supabase에 안전하게 저장됩니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
+  if (edit) fillEditForm(edit);
+}
+// 상품 수정: an auction can be changed only before anyone bids (the Java server checks again).
+const hasBids = product => product.remote ? (product.version || 0) > 0 : product.bids.length > 0;
+const editableProduct = product => product?.remote && product.sellerId === signedInUser?.id && product.status === 'open' && !(product.type === 'auction' && hasBids(product));
+function fillEditForm(product) {
+  const form = document.querySelector('#sell-form');
+  const auction = product.type === 'auction';
+  form.dataset.edit = product.databaseId;
+  document.querySelector('.sell-form .page-title h1').textContent = '상품 정보 수정';
+  document.querySelector('.sell-form .page-title p').textContent = auction ? '입찰이 들어오기 전까지만 수정할 수 있어요. 판매 방식과 경매 시간은 바꿀 수 없어요.' : '판매 방식은 바꿀 수 없어요.';
+  form.querySelectorAll('[name="type"]').forEach(radio => { radio.checked = radio.value === (auction ? 'auction' : 'sale'); radio.disabled = true; });
+  document.querySelector('#auction-fields').hidden = !auction;
+  form.querySelector('[name="buyNow"]').required = auction;
+  document.querySelector('#price-title').textContent = auction ? '경매 설정' : '판매 가격';
+  document.querySelector('#price-label').textContent = auction ? '시작가 (원)' : '가격 (원)';
+  form.querySelector('[name="duration"]').closest('label').hidden = true;
+  form.querySelector('[name="title"]').value = product.title;
+  const category = form.querySelector('[name="category"]');
+  if (![...category.options].some(option => option.value === product.category)) category.add(new Option(product.category, product.category));
+  category.value = product.category;
+  form.querySelector('[name="condition"]').value = product.condition;
+  form.querySelector('[name="description"]').value = product.description;
+  form.querySelector('[name="price"]').value = auction ? product.startPrice : product.price;
+  if (auction && product.buyNow) form.querySelector('[name="buyNow"]').value = product.buyNow;
+  draftImage = ''; draftFile = null;
+  if (product.image && !product.image.includes('placeholder')) {
+    const label = document.querySelector('#upload-preview');
+    label.querySelectorAll('svg,span').forEach(element => element.remove());
+    const image = document.createElement('img'); image.src = product.image; image.alt = '지금 상품 사진'; label.prepend(image);
+  }
+  form.querySelector('.notice-inline').textContent = '새 사진을 고르지 않으면 지금 사진이 그대로 유지돼요.';
+  form.querySelector('[type="submit"]').innerHTML = `수정 완료 ${icon('arrow')}`;
+}
+async function removeProduct(product) {
+  dialog.close();
+  if (!product?.remote || !requireLogin('상품을 내리려면 먼저 로그인해 주세요.')) return;
+  try {
+    const response = await fetch(`/api/products/${product.databaseId}`, { method: 'DELETE' });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) { toast(result.error || '상품을 내리지 못했어요.'); await loadRemoteProducts(); return; }
+    toast('상품을 내렸어요.');
+    await loadRemoteProducts();
+    navigate('#/my');
+  } catch { toast('서버에 연결할 수 없어요.'); }
+}
+function ownerButtons(product) {
+  if (product.type === 'auction' && hasBids(product)) return '<p class="helper">입찰이 들어온 경매는 사기를 막기 위해 수정하거나 내릴 수 없어요.</p>';
+  return `<div class="promote-row"><a class="btn" href="#/sell/edit/${product.id}">✏️ 상품 수정</a><button class="btn" data-action="remove-product" data-id="${product.id}">상품 내리기</button></div>`;
 }
 // 포인트 상점: balance and titles come from the Java server (it locks the balance while spending).
 let pointsInfo = null;
@@ -772,7 +826,7 @@ function render() {
     }
   }
   else if (page==='chat') renderChat(id);
-  else if (page==='sell') renderSell();
+  else if (page==='sell') renderSell(route()[1]==='edit' ? getProduct(route()[2]) || { remote: false } : null);
   else if (page==='my') renderMy();
   else if (page==='points') renderPoints();
   else renderHome(page);
@@ -897,6 +951,11 @@ function connectLiveBids() {
       if (event.type === 'FAVORITE_COUNT') {
         const product = state.products.find(item => item.remote && item.databaseId === Number(event.productId));
         if (product) { product.likes = Number(event.count); updateLikeUI(product.id); }
+      }
+      if (event.type === 'PRODUCT_UPDATED' || event.type === 'PRODUCT_REMOVED') {
+        const viewing = route()[0] === 'product' && route()[1] === `db-${event.productId}`;
+        if (event.type === 'PRODUCT_REMOVED' && viewing) toast('판매자가 이 상품을 내렸어요.');
+        void loadRemoteProducts().catch(() => {});
       }
       if (event.type === 'PRODUCT_PROMOTED') {
         applyPromotion(event);
@@ -1081,6 +1140,8 @@ document.addEventListener('click',event=>{
   if(action==='likes-filter') {likesFilter=button.dataset.filter;render();}
   if(action==='buy-item') void pointAction(`/api/items/${encodeURIComponent(button.dataset.item)}/buy`, null, '이용권을 샀어요. 내 상품 상세 화면에서 쓸 수 있어요.');
   if(action==='use-item') void useItem(button.dataset.item, Number(button.dataset.product));
+  if(action==='remove-product') openModal(`${modalHeading('상품을 내릴까요?')}<p>내린 상품은 목록에서 사라지고 다시 올릴 수 없어요.</p><div class="action-row"><button class="btn" data-action="close">취소</button><button class="btn primary" data-action="confirm-remove" data-id="${escapeHtml(id)}">내리기</button></div>`);
+  if(action==='confirm-remove') void removeProduct(getProduct(id));
   if(action==='increment') {
     const input=document.querySelector('#bid-amount');
     const product=getProduct(route()[1]);

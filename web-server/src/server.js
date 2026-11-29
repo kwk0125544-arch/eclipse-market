@@ -393,6 +393,69 @@ app.post('/api/products', receiveProductImage, async (request, response) => {
   return response.status(201).json({ id: productId });
 });
 
+// 상품 수정과 내리기. The Java server locks the product (and its auction) and refuses any change to
+// an auction that already has a bid, so a seller cannot swap the item after people have bid.
+const productMessages = {
+  'Has bids': '입찰이 들어온 경매는 수정하거나 내릴 수 없어요.',
+  'Not your product': '내가 등록한 상품만 바꿀 수 있어요.',
+  'Product closed': '판매가 끝난 상품이에요.',
+  'Product not found': '상품을 찾을 수 없어요.',
+  'Invalid auction prices': '즉시구매가는 시작가보다 높고 100억 원 이하여야 해요.',
+  'Invalid product': '상품 정보를 다시 확인해 주세요.'
+};
+app.put('/api/products/:id', receiveProductImage, async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const productId = Number(request.params.id);
+  const price = Number(request.body?.price);
+  const buyNow = request.body?.buyNow ? Number(request.body.buyNow) : null;
+  const detectedImage = request.file ? imageType(request.file.buffer) : null;
+  if (!Number.isSafeInteger(productId) || productId <= 0 || !Number.isSafeInteger(price)
+      || (buyNow !== null && !Number.isSafeInteger(buyNow))) return response.status(400).json({ error: '상품 정보를 다시 확인해 주세요.' });
+  if (request.file && !detectedImage) return response.status(400).json({ error: 'JPG, PNG, WEBP 사진만 업로드할 수 있습니다.' });
+
+  const userClient = createUserClient(readAccessToken(request));
+  let imagePath = null;
+  if (request.file) {
+    imagePath = `${user.id}/${randomUUID()}.${detectedImage.extension}`;
+    const { error: uploadError } = await userClient.storage.from(productImagesBucket)
+      .upload(imagePath, request.file.buffer, { contentType: detectedImage.contentType, cacheControl: '3600', upsert: false });
+    if (uploadError) return response.status(500).json({ error: '사진 업로드에 실패했습니다.' });
+  }
+  let result;
+  try {
+    result = await requestAuctionServer({ type: 'PRODUCT_UPDATE', requestId: randomUUID(), userId: user.id, productId,
+      title: String(request.body?.title || ''), description: String(request.body?.description || ''),
+      category: String(request.body?.category || ''), condition: String(request.body?.condition || ''),
+      price, buyNow, imagePath });
+  } catch {
+    result = { message: 'unavailable' };
+  }
+  if (result.type !== 'PRODUCT_UPDATED') {
+    if (imagePath) await userClient.storage.from(productImagesBucket).remove([imagePath]);
+    const known = productMessages[result.message];
+    return response.status(known ? 409 : 503).json({ error: known || '상품을 수정하지 못했어요.' });
+  }
+  return response.json({ productId });
+});
+
+app.delete('/api/products/:id', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const productId = Number(request.params.id);
+  if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
+  try {
+    const result = await requestAuctionServer({ type: 'PRODUCT_CANCEL', requestId: randomUUID(), userId: user.id, productId });
+    if (result.type !== 'PRODUCT_REMOVED') {
+      const known = productMessages[result.message];
+      return response.status(known ? 409 : 503).json({ error: known || '상품을 내리지 못했어요.' });
+    }
+    return response.json({ productId });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+});
+
 app.post('/api/auctions/:id/bids', async (request, response) => {
   const token = readAccessToken(request);
   if (!token) return response.status(401).json({ error: '로그인이 필요합니다.' });
@@ -714,7 +777,7 @@ function routeAuctionEvent(event) {
     }));
   }
   if (event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT' || event.type === 'MOLE_CLEARED'
-      || event.type === 'PRODUCT_PROMOTED') {
+      || event.type === 'PRODUCT_PROMOTED' || event.type === 'PRODUCT_UPDATED' || event.type === 'PRODUCT_REMOVED') {
     const message = JSON.stringify(event);
     for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
   }
