@@ -40,7 +40,7 @@ final class JdbcBidding {
                     Map<String, Object> event = new HashMap<>();
                     event.put("type", "BID_ACCEPTED");
                     for (String key : List.of("auctionId", "currentPrice", "version", "endsAt", "extended",
-                            "bidId", "bidder", "at"))
+                            "bidId", "bidder", "bidderTitle", "at"))
                         event.put(key, result.get(key));
                     // Web servers use this to mark "나" for the bidder, then drop it before it reaches browsers.
                     event.put("bidderId", bidder.toString());
@@ -117,10 +117,14 @@ final class JdbcBidding {
                     }
                 }
                 String nickname = null;
+                String titleId = null;
                 try (PreparedStatement profile = connection.prepareStatement(
-                        "select nickname from public.profiles where id=?")) {
+                        "select p.nickname, a.equipped_title from public.profiles p "
+                        + "left join public.point_accounts a on a.user_id = p.id where p.id=?")) {
                     profile.setObject(1, bidder);
-                    try (ResultSet found = profile.executeQuery()) { if (found.next()) nickname = found.getString(1); }
+                    try (ResultSet found = profile.executeQuery()) {
+                        if (found.next()) { nickname = found.getString(1); titleId = found.getString(2); }
+                    }
                 }
                 try (PreparedStatement update = connection.prepareStatement(
                         "update public.auctions set current_price=?,ends_at=?,version=version+1 where product_id=?")) {
@@ -132,7 +136,8 @@ final class JdbcBidding {
                 accepted.put("auctionId", id); accepted.put("currentPrice", amount);
                 accepted.put("version", version + 1); accepted.put("endsAt", end.toString());
                 accepted.put("extended", extended); accepted.put("leaderId", bidder.toString());
-                accepted.put("bidId", bidId); accepted.put("bidder", mask(nickname)); accepted.put("at", bidAt.toString());
+                accepted.put("bidId", bidId); accepted.put("bidder", mask(nickname));
+                accepted.put("bidderTitle", JdbcPoints.label(titleId)); accepted.put("at", bidAt.toString());
                 // Raising your own top bid does not count as being outbid.
                 if (previousLeader != null && !previousLeader.equals(bidder)) {
                     accepted.put("previousLeaderId", previousLeader.toString());
@@ -154,8 +159,9 @@ final class JdbcBidding {
             try { viewer = UUID.fromString(userText); }
             catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid user"); }
         }
-        String sql = "select b.id, b.bidder_id, b.amount, b.created_at, p.nickname "
+        String sql = "select b.id, b.bidder_id, b.amount, b.created_at, p.nickname, a.equipped_title "
                 + "from public.bids b left join public.profiles p on p.id = b.bidder_id "
+                + "left join public.point_accounts a on a.user_id = b.bidder_id "
                 + "where b.auction_id = ? order by b.amount desc, b.id desc limit 50";
         try (Connection connection = Db.connect()) {
             List<Map<String, Object>> bids = new java.util.ArrayList<>();
@@ -166,6 +172,7 @@ final class JdbcBidding {
                         Map<String, Object> bid = new HashMap<>();
                         bid.put("id", row.getLong("id"));
                         bid.put("bidder", mask(row.getString("nickname")));
+                        bid.put("title", JdbcPoints.label(row.getString("equipped_title")));
                         bid.put("mine", viewer != null && viewer.equals(row.getObject("bidder_id", UUID.class)));
                         bid.put("amount", row.getLong("amount"));
                         bid.put("at", row.getTimestamp("created_at").toInstant().toString());

@@ -19,6 +19,8 @@ public final class AuctionServerApplication {
     private static final JdbcTrades TRADES = new JdbcTrades(AuctionServerApplication::publish);
     private static final JdbcFavorites FAVORITES = new JdbcFavorites(AuctionServerApplication::publish);
     private static final JdbcViews VIEWS = new JdbcViews(AuctionServerApplication::publish);
+    private static final JdbcPoints POINTS = new JdbcPoints();
+    private static final JdbcMole MOLE = new JdbcMole(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
@@ -97,6 +99,21 @@ public final class AuctionServerApplication {
                                 command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
                         case "BID_HISTORY" -> PERSISTENT_BIDDING.history(command.path("auctionId").asLong(),
                                 command.path("userId").asText(""), requestId);
+                        case "POINT_BALANCE" -> POINTS.summary(command.path("userId").asText(""), requestId);
+                        case "TITLE_BUY" -> POINTS.buy(command.path("userId").asText(""),
+                                command.path("titleId").asText(""), requestId);
+                        case "TITLE_EQUIP" -> POINTS.equip(command.path("userId").asText(""),
+                                command.path("titleId").asText(""), requestId);
+                        case "TITLES_OF" -> {
+                            List<String> ids = new ArrayList<>();
+                            command.path("userIds").forEach(id -> ids.add(id.asText("")));
+                            yield POINTS.titlesOf(ids, requestId);
+                        }
+                        case "MOLE_START" -> MOLE.start(command.path("userId").asText(""), requestId);
+                        case "MOLE_STAGE_START" -> MOLE.stageStart(command.path("userId").asText(""),
+                                command.path("stage").asInt(), requestId);
+                        case "MOLE_STAGE_CLEAR" -> MOLE.stageClear(command.path("userId").asText(""),
+                                command.path("stage").asInt(), requestId);
                         case "BUY_NOW" -> TRADES.buyNow(command.path("auctionId").asLong(),
                                 command.path("buyerId").asText(""), requestId);
                         case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);
