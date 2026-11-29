@@ -19,7 +19,7 @@ public final class AuctionServerApplication {
     private static final JdbcTrades TRADES = new JdbcTrades(AuctionServerApplication::publish);
     private static final JdbcFavorites FAVORITES = new JdbcFavorites(AuctionServerApplication::publish);
     private static final JdbcViews VIEWS = new JdbcViews(AuctionServerApplication::publish);
-    private static final JdbcPoints POINTS = new JdbcPoints();
+    private static final JdbcPoints POINTS = new JdbcPoints(AuctionServerApplication::publish);
     private static final JdbcMole MOLE = new JdbcMole(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
@@ -100,15 +100,10 @@ public final class AuctionServerApplication {
                         case "BID_HISTORY" -> PERSISTENT_BIDDING.history(command.path("auctionId").asLong(),
                                 command.path("userId").asText(""), requestId);
                         case "POINT_BALANCE" -> POINTS.summary(command.path("userId").asText(""), requestId);
-                        case "TITLE_BUY" -> POINTS.buy(command.path("userId").asText(""),
-                                command.path("titleId").asText(""), requestId);
-                        case "TITLE_EQUIP" -> POINTS.equip(command.path("userId").asText(""),
-                                command.path("titleId").asText(""), requestId);
-                        case "TITLES_OF" -> {
-                            List<String> ids = new ArrayList<>();
-                            command.path("userIds").forEach(id -> ids.add(id.asText("")));
-                            yield POINTS.titlesOf(ids, requestId);
-                        }
+                        case "ITEM_BUY" -> POINTS.buy(command.path("userId").asText(""),
+                                command.path("itemId").asText(""), requestId);
+                        case "ITEM_USE" -> POINTS.use(command.path("userId").asText(""),
+                                command.path("itemId").asText(""), command.path("productId").asLong(), requestId);
                         case "MOLE_START" -> MOLE.start(command.path("userId").asText(""), requestId);
                         case "MOLE_STAGE_START" -> MOLE.stageStart(command.path("userId").asText(""),
                                 command.path("stage").asInt(), requestId);
@@ -122,7 +117,10 @@ public final class AuctionServerApplication {
                         case "CHAT_LIST" -> PERSISTENT_CHAT.list(command.path("userId").asText(""), requestId);
                         case "CHAT_HISTORY" -> PERSISTENT_CHAT.history(command.path("roomId").asLong(),
                                 command.path("userId").asText(""), requestId);
-                        case "CHAT_SEND" -> PERSISTENT_CHAT.send(command.path("roomId").asLong(),
+                        case "CHAT_SEND" -> command.path("content").asText("").matches("\\[EMOTICON:mole-[\\w-]+]")
+                                && !POINTS.hasMoleEmoticons(command.path("userId").asText(""))
+                                ? error("CHAT_REJECTED", requestId, "Mole emoticons locked")
+                                : PERSISTENT_CHAT.send(command.path("roomId").asLong(),
                                 command.path("userId").asText(""), command.path("content").asText(""), requestId);
                         case "FAVORITE_TOGGLE" -> FAVORITES.toggle(command.path("productId").asLong(),
                                 command.path("userId").asText(""), requestId);

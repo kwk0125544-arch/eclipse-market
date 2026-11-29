@@ -15,7 +15,8 @@ import java.util.function.Consumer;
  * The browser draws the game, but every stage start and stage clear is reported here.
  * Moles appear at fixed intervals, so each stage has a shortest possible time:
  * (moles needed - 1) x interval. A clear that arrives sooner is refused. Only a run that
- * clears all five stages in order gets the reward, once per account per day.
+ * clears all five stages in order gets the reward, once per account per day: the first clear
+ * ever unlocks the mole emoticons, every clear after that pays points.
  */
 final class JdbcMole {
     /** Same numbers as STAGE_CONFIG in frontend/mole-game.js: moles to catch and ms between moles. */
@@ -138,16 +139,17 @@ final class JdbcMole {
                     done.setObject(1, user);
                     try (ResultSet row = done.executeQuery()) { row.next(); day = row.getString(1); }
                 }
-                boolean paid = JdbcPoints.grant(connection, user, REWARD, "MOLE_CLEAR", day);
+                // First clear ever: the mole emoticons, free. Every clear after that: points.
+                boolean unlocked = JdbcPoints.unlock(connection, user, JdbcPoints.MOLE_EMOTICONS);
+                boolean paid = !unlocked && JdbcPoints.grant(connection, user, REWARD, "MOLE_CLEAR", day);
                 String nickname = null;
-                String titleId = null;
                 long balance = 0;
                 try (PreparedStatement who = connection.prepareStatement(
-                        "select p.nickname, a.equipped_title, coalesce(a.balance, 0) from public.profiles p "
+                        "select p.nickname, coalesce(a.balance, 0) from public.profiles p "
                         + "left join public.point_accounts a on a.user_id = p.id where p.id = ?")) {
                     who.setObject(1, user);
                     try (ResultSet row = who.executeQuery()) {
-                        if (row.next()) { nickname = row.getString(1); titleId = row.getString(2); balance = row.getLong(3); }
+                        if (row.next()) { nickname = row.getString(1); balance = row.getLong(2); }
                     }
                 }
                 connection.commit();
@@ -156,10 +158,10 @@ final class JdbcMole {
                 Map<String, Object> event = new HashMap<>();
                 event.put("type", "MOLE_CLEARED");
                 event.put("player", JdbcBidding.mask(nickname));
-                event.put("title", JdbcPoints.label(titleId));
                 events.accept(event);
 
                 result = reply("MOLE_EVENT_CLEARED", requestId);
+                result.put("unlockedEmoticons", unlocked);
                 result.put("points", paid ? REWARD : 0);
                 result.put("balance", balance);
                 return result;

@@ -81,11 +81,12 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
     {"type":"CHAT_ROOM_CREATED","roomId":7,"memberIds":["판매자 ID"]}
     {"type":"FAVORITE_COUNT","productId":12,"count":3}
     {"type":"VIEW_COUNT","productId":12,"count":41}
-    {"type":"MOLE_CLEARED","player":"방**이","title":"🔨 입찰 장인"}
+    {"type":"MOLE_CLEARED","player":"방**이"}
+    {"type":"PRODUCT_PROMOTED","productId":12,"bumpedAt":"...","highlightUntil":"..."}
     {"type":"OUTBID","auctionId":12,"title":"...","currentPrice":220000,"memberIds":["직전 최고 입찰자 ID"]}
     {"type":"LIKED_AUCTION_ENDING","auctionId":12,"title":"...","endsAt":"...","memberIds":["..."]}
 
-웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`, `MOLE_CLEARED`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.
+웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`, `MOLE_CLEARED`, `PRODUCT_PROMOTED`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.
 
 ## 찜
 
@@ -112,15 +113,14 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - `CLOSED_PRODUCTS`: `requestId`, `userId`. 이 사용자가 판매했거나 낙찰받았거나 입찰한 종료 경매를 최근 순으로 최대 50개 돌려줍니다. 웹 서버의 `GET /api/me/products`가 내 상점 화면에 사용합니다.
 
 
-## 포인트와 칭호
+## 포인트와 상품 홍보권
 
-`database/points.sql`의 `point_accounts`(잔액, 단 칭호), `point_ledger`(포인트 내역), `user_titles`(가진 칭호)를 Java 서버만 읽고 씁니다.
+`database/points.sql`의 `point_accounts`(잔액), `point_ledger`(포인트 내역), `user_items`(가진 이용권, 두더지 이모티콘 해금)를 Java 서버만 읽고 씁니다. 포인트는 두더지 이벤트를 두 번째 클리어할 때부터 받고, 이용권을 사는 데 씁니다.
 
-- `POINT_BALANCE`: `requestId`, `userId`. 응답 `POINTS`: `balance`, `equipped`, `owned`, `titles`(상점 목록 `id`, `label`, `price`), `history`(최근 10개). 웹 서버 API: `GET /api/points`.
-- `TITLE_BUY`: `requestId`, `userId`, `titleId`. 잔액 행을 `FOR UPDATE`로 잠근 뒤 잔액과 보유 여부를 확인하고 차감, 칭호 저장, 내역 기록을 한 트랜잭션으로 처리합니다. 두 탭에서 동시에 사도 포인트가 두 번 빠지거나 0 아래로 내려가지 않습니다. 응답 `TITLE_BOUGHT`(`titleId`, `balance`) 또는 `POINTS_REJECTED`(`Not enough points`, `Already owned`, `Unknown title`). 웹 서버 API: `POST /api/titles/:titleId/buy`.
-- `TITLE_EQUIP`: `requestId`, `userId`, `titleId`(빈 문자열이면 떼기). 가진 칭호만 달 수 있습니다. 웹 서버 API: `POST /api/titles/equip`.
-- `TITLES_OF`: `requestId`, `userIds`. 계정별로 단 칭호 이름을 돌려줍니다. 웹 서버가 `GET /api/products`에서 판매자 칭호(`seller_title`)를 붙일 때 씁니다.
-- 입찰 기록(`BID_HISTORY`)의 각 항목에는 `title`, `BID_ACCEPTED`에는 `bidderTitle`이 들어 있습니다.
+- `POINT_BALANCE`: `requestId`, `userId`. 응답 `POINTS`: `balance`, `items`(`bump`, `highlight` 보유 수), `moleEmoticons`(해금 여부), `shop`(`id`, `label`, `price`, `description`), `history`(최근 10개). 웹 서버 API: `GET /api/points`.
+- `ITEM_BUY`: `requestId`, `userId`, `itemId`(`bump` 끌어올리기권 100P, `highlight` 경매 강조 표시권 200P). 잔액 행을 `FOR UPDATE`로 잠근 뒤 잔액 확인, 차감, 이용권 추가, 내역 기록을 한 트랜잭션으로 처리합니다. 두 탭에서 동시에 사도 포인트가 두 번 빠지거나 0 아래로 내려가지 않습니다. 응답 `ITEM_BOUGHT`(`itemId`, `quantity`, `balance`) 또는 `POINTS_REJECTED`(`Not enough points`, `Unknown item`). 웹 서버 API: `POST /api/items/:itemId/buy`.
+- `ITEM_USE`: `requestId`, `userId`, `itemId`, `productId`. 상품 행을 잠그고 판매자 본인의 판매 중인 상품인지 확인한 뒤, 이용권 수가 0보다 클 때만 1 줄입니다. `bump`는 `products.bumped_at`을 지금으로 바꿔 목록 맨 위에 오게 하고, `highlight`는 경매에만 쓸 수 있으며 `highlight_until`을 24시간 늘려 HOT 표시를 답니다. 성공하면 `PRODUCT_PROMOTED`(`productId`, `bumpedAt`, `highlightUntil`)를 모든 서버에 보냅니다. 거절: `No ticket`, `Not your product`, `Product closed`, `Auctions only`. 웹 서버 API: `POST /api/items/:itemId/use`.
+- 두더지 이모티콘(`[EMOTICON:mole-...]`)은 해금한 계정만 보낼 수 있습니다. Java 서버가 `CHAT_SEND`를 처리하기 전에 확인하고, 아니면 `CHAT_REJECTED`(`Mole emoticons locked`)를 돌려줍니다.
 - 포인트 지급은 `point_ledger`의 (계정, 이유, 참조) 조합이 유일하므로 같은 보상이 두 번 지급되지 않습니다.
 
 ## 두더지 이벤트 기록 확인
@@ -129,5 +129,5 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 
 - `MOLE_START`: `requestId`, `userId`. 웹 서버가 오늘의 참여(`mole_event_entries`)를 기록한 뒤 보냅니다. 1단계 타이머를 시작합니다. 거절: `No entry today`, `Already played today`.
 - `MOLE_STAGE_START`: `requestId`, `userId`, `stage`(2~5). 앞 단계가 인정된 뒤에만 시작됩니다. 거절: `Stage not ready`.
-- `MOLE_STAGE_CLEAR`: `requestId`, `userId`, `stage`(1~5). 응답 `MOLE_STAGE_CLEARED`(`nextStage`) 또는 5단계면 `MOLE_EVENT_CLEARED`(`points`, `balance`). 5단계 클리어 때 300포인트를 하루 한 번 지급하고 `MOLE_CLEARED`(가린 닉네임 `player`, `title`)를 모든 서버에 보냅니다. 거절: `Too fast`(`shortestMs` 포함), `Stage not ready`.
+- `MOLE_STAGE_CLEAR`: `requestId`, `userId`, `stage`(1~5). 응답 `MOLE_STAGE_CLEARED`(`nextStage`) 또는 5단계면 `MOLE_EVENT_CLEARED`(`unlockedEmoticons`, `points`, `balance`). 계정의 첫 클리어에는 두더지 이모티콘을 해금하고, 그다음 클리어부터 하루 한 번 300포인트를 지급합니다. 클리어하면 `MOLE_CLEARED`(가린 닉네임 `player`)를 모든 서버에 보냅니다. 거절: `Too fast`(`shortestMs` 포함), `Stage not ready`.
 - 웹 서버 API: `POST /api/event/mole/start`, `POST /api/event/mole/stage/:stage/start`, `POST /api/event/mole/stage/:stage/clear`.

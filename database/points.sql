@@ -1,11 +1,10 @@
--- 포인트, 칭호, 두더지 이벤트 기록. Run once in the Supabase SQL Editor (after mole_event.sql).
+-- 포인트, 상품 홍보권, 두더지 이벤트 기록. Run once in the Supabase SQL Editor (after mole_event.sql).
 -- Only the Java auction server reads and writes these tables; browsers never touch them directly.
 
--- One row per account: current points and the title shown next to the nickname.
+-- One row per account: current points.
 create table if not exists public.point_accounts (
   user_id uuid primary key references public.profiles(id) on delete cascade,
   balance bigint not null default 0 check (balance >= 0),
-  equipped_title varchar(30),
   updated_at timestamptz not null default now()
 );
 
@@ -22,13 +21,34 @@ create table if not exists public.point_ledger (
 );
 create index if not exists idx_point_ledger_user on public.point_ledger(user_id, created_at desc);
 
--- Titles an account has bought.
-create table if not exists public.user_titles (
+-- What an account holds: 'bump' (끌어올리기권), 'highlight' (경매 강조 표시권) tickets,
+-- and 'mole-emoticons' (1 = the mole emoticons are unlocked by a first mole event clear).
+create table if not exists public.user_items (
   user_id uuid not null references public.profiles(id) on delete cascade,
-  title_id varchar(30) not null,
-  bought_at timestamptz not null default now(),
-  primary key (user_id, title_id)
+  item_id varchar(30) not null,
+  quantity int not null default 0 check (quantity >= 0),
+  primary key (user_id, item_id)
 );
+
+-- A bumped product is listed as if it were new; a highlighted auction gets a HOT frame until then.
+alter table public.products add column if not exists bumped_at timestamptz;
+alter table public.products add column if not exists highlight_until timestamptz;
+
+-- Sellers may edit their own products through Supabase, but not these Java-managed columns.
+create or replace function public.keep_view_count()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if current_user in ('anon', 'authenticated') then
+    new.view_count := old.view_count;
+    new.bumped_at := old.bumped_at;
+    new.highlight_until := old.highlight_until;
+  end if;
+  return new;
+end;
+$$;
 
 -- Progress of today's mole event run, checked by the Java server stage by stage.
 -- stage is the stage being played (1-5); 6 means all five stages were cleared.
@@ -44,7 +64,7 @@ create table if not exists public.mole_runs (
 
 alter table public.point_accounts enable row level security;
 alter table public.point_ledger enable row level security;
-alter table public.user_titles enable row level security;
+alter table public.user_items enable row level security;
 alter table public.mole_runs enable row level security;
-revoke all on table public.point_accounts, public.point_ledger, public.user_titles, public.mole_runs
+revoke all on table public.point_accounts, public.point_ledger, public.user_items, public.mole_runs
   from anon, authenticated;
