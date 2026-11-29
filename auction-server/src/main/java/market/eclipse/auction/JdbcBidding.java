@@ -83,8 +83,9 @@ final class JdbcBidding {
                     return reject(requestId, "Auction closed");
                 if (bidder.equals(row.getObject("seller_id", UUID.class))) return reject(requestId, "Seller cannot bid");
                 long version = row.getLong("version");
+                long current = row.getLong("current_price");
                 long minimum = version == 0 ? row.getLong("start_price")
-                        : Math.addExact(row.getLong("current_price"), row.getLong("bid_increment"));
+                        : Math.addExact(current, Math.max(row.getLong("bid_increment"), minimumStep(current)));
                 long buyNow = row.getLong("buy_now_price");
                 boolean hasBuyNow = !row.wasNull(); // Without a buy-now price there is no upper limit.
                 if (amount < minimum || (hasBuyNow && amount >= buyNow)) {
@@ -142,6 +143,19 @@ final class JdbcBidding {
                 return accepted;
             }
         }
+    }
+
+    /**
+     * The smallest raise grows with the price, like real auctions: a 10억 car should not be
+     * outbid by 1,000원. The seller's own bid_increment still applies when it is larger.
+     * The same table is in frontend/app.js (bidStep) so the page shows the right minimum.
+     */
+    static long minimumStep(long price) {
+        if (price < 1_000_000) return 1_000;
+        if (price < 10_000_000) return 10_000;
+        if (price < 100_000_000) return 100_000;
+        if (price < 1_000_000_000) return 1_000_000;
+        return 10_000_000;
     }
 
     /**
