@@ -771,7 +771,7 @@ function render() {
   else if (page==='points') renderPoints();
   else renderHome(page);
   restoreChatDraft(draft);
-  const nav=page==='event'?'event':page==='auction'?'auction':page==='market'?'sale':'all';
+  const nav=page==='points'?'points':page==='event'?'event':page==='auction'?'auction':page==='market'?'sale':'all';
   document.querySelectorAll('[data-nav]').forEach(link=>link.classList.toggle('active',link.dataset.nav===nav));
   document.querySelectorAll('.mobile-nav a').forEach(link=>link.classList.toggle('active',link.hash===`#/${page||''}`));
   document.querySelector('#chat-count').style.display=signedInUser && state.chats.some(chat => chat.remote)?'block':'none';

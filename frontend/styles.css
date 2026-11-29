@@ -61,3 +61,9 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 /* Locked mole emoticons */
 .emoticon-group.locked .emoticon-grid button{opacity:.45;filter:grayscale(.6)}
 .emoticon-group p small{font-size:10px;color:#999;font-weight:400;margin-left:6px}
+
+/* The emoticon tray floats above the input row instead of pushing the messages out of view. */
+.chat-content{position:relative}
+.emoticon-tray{position:absolute;left:14px;right:14px;bottom:82px;z-index:5;max-height:min(260px,calc(100% - 140px));overflow-y:auto;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0000002a;background:#fff;padding:10px 14px 12px}
+/* While the tray is open, the newest messages scroll up to sit just above it. */
+.chat-content:has(.emoticon-tray:not([hidden])) .messages{padding-bottom:280px}
