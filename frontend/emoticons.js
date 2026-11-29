@@ -60,9 +60,11 @@ function emoticonArt(emoticon) {
   return `<svg class="emoticon-art" viewBox="0 0 100 118" role="img" aria-label="${emoticon.label}"><path d="M41.99 14.2A40 40 0 1 0 83.63 67.56A34.8 34.8 0 0 1 41.99 14.2Z" fill="${EMOTICON_COLORS.red}"/><g transform="translate(30 64) rotate(42)">${emoticonEyes[emoticon.eyes]}${emoticonMouths[emoticon.mouth]}</g><g transform="translate(69 34)">${emoticonProps[emoticon.id]}</g><text x="50" y="112" text-anchor="middle" font-size="12.5" font-weight="700" fill="${EMOTICON_COLORS.ink}">${emoticon.label}</text></svg>`;
 }
 
+// A code this version does not know yet (sent from a newer version) still reads as an emoticon.
+const isEmoticonCode = text => /^\[EMOTICON:[\w-]{1,40}\]$/.test(text);
 function emoticonPreview(text) {
   const emoticon = findEmoticon(text);
-  return emoticon ? `(이모티콘) ${emoticon.label}` : text;
+  return emoticon ? `(이모티콘) ${emoticon.label}` : isEmoticonCode(text) ? '(이모티콘)' : text;
 }
 
 function emoticonTray(open) {

@@ -306,7 +306,9 @@ async function loadRemoteMessages(room) {
 let emoticonTrayOpen = false;
 function messageBody(text) {
   const emoticon = findEmoticon(text);
-  return emoticon ? `<div class="emoticon-message">${emoticonArt(emoticon)}</div>` : `<p>${escapeHtml(text)}</p>`;
+  if (emoticon) return `<div class="emoticon-message">${emoticonArt(emoticon)}</div>`;
+  if (isEmoticonCode(text)) return '<p class="emoticon-missing">(이모티콘)</p>';
+  return `<p>${escapeHtml(text)}</p>`;
 }
 function sendChatContent(room, content) {
   if (room.remote) { void sendRemoteMessage(room, content); return; }

@@ -9,6 +9,25 @@
   ]);
   let root, stage = 0, score = 0, remaining = 0, mode = 'intro', active = -1, bomb = false, hit = false, checking = false;
   let refusal = '', reward = null;
+  // The mole of this game (drawn as SVG, so it scales with the board). hit = dizzy face after a catch.
+  const mole = hit => `<svg class="mole-art${hit ? ' dizzy' : ''}" viewBox="0 0 100 100" aria-hidden="true">`
+    + '<path d="M18 104V58C18 31 32 16 50 16S82 31 82 58v46z" fill="#7a5238"/>'
+    + '<path d="M45 18q5-9 10 0" fill="none" stroke="#7a5238" stroke-width="3.5" stroke-linecap="round"/>'
+    + '<ellipse cx="50" cy="62" rx="21" ry="16" fill="#e9c6a3"/>'
+    + '<circle cx="29" cy="55" r="4.5" fill="#f4a3a3" opacity=".7"/><circle cx="71" cy="55" r="4.5" fill="#f4a3a3" opacity=".7"/>'
+    + (hit
+      ? '<path d="M33 38l8 8M41 38l-8 8M59 38l8 8M67 38l-8 8" stroke="#231711" stroke-width="3.2" stroke-linecap="round"/>'
+        + '<ellipse cx="50" cy="66" rx="5" ry="4.2" fill="#5b3a28"/>'
+        + '<path d="M16 14l2.2 4.6 5 .6-3.7 3.4 1 5-4.5-2.5-4.5 2.5 1-5-3.7-3.4 5-.6z" fill="#ffc94a"/>'
+        + '<path d="M86 10l1.8 3.7 4 .5-3 2.8.8 4-3.6-2-3.6 2 .8-4-3-2.8 4-.5z" fill="#ffc94a"/>'
+      : '<circle cx="38" cy="42" r="4" fill="#231711"/><circle cx="62" cy="42" r="4" fill="#231711"/>'
+        + '<circle cx="39.4" cy="40.6" r="1.3" fill="#fff"/><circle cx="63.4" cy="40.6" r="1.3" fill="#fff"/>'
+        + '<path d="M43 61q7 6 14 0" fill="none" stroke="#5b3a28" stroke-width="2.2" stroke-linecap="round"/>'
+        + '<rect x="46" y="64" width="8" height="6.5" rx="1.6" fill="#fff"/><path d="M50 64v6.5" stroke="#e9c6a3" stroke-width="1.2"/>')
+    + '<ellipse cx="50" cy="53.5" rx="7.5" ry="5.8" fill="#f2899a"/><ellipse cx="48" cy="51.8" rx="2.4" ry="1.5" fill="#fff" opacity=".6"/>'
+    + '<g fill="#e9c6a3"><ellipse cx="29" cy="88" rx="12" ry="7.5"/><ellipse cx="71" cy="88" rx="12" ry="7.5"/></g>'
+    + '<g stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M22 83v4M27 82v5M32 83v4M68 83v4M73 82v5M78 83v4"/></g>'
+    + '</svg>';
   const REWARD_POINTS = 300;
   let tick, spawn, hide, flash, sequence = 0;
   const clearTimers = () => { [tick, spawn, hide, flash].forEach(clearTimeout); tick = spawn = hide = flash = null; sequence++; };
@@ -18,12 +37,12 @@
     const config = STAGE_CONFIG[stage];
     if (mode !== 'playing') {
       const screens = {
-        intro: ['🐹', `5단계 두더지 잡고<br>${REWARD_POINTS} 포인트 받자!`, '한국 시간 기준 하루 한 번 참여할 수 있어요. 시작하면 오늘의 참여권을 사용합니다.'],
-        blocked: ['🐹', '오늘은 이미 참여했어요', '내일 다시 도전해 주세요.'],
+        intro: [mole(false), `5단계 두더지 잡고<br>${REWARD_POINTS} 포인트 받자!`, '한국 시간 기준 하루 한 번 참여할 수 있어요. 시작하면 오늘의 참여권을 사용합니다.'],
+        blocked: [mole(false), '오늘은 이미 참여했어요', '내일 다시 도전해 주세요.'],
         checking: ['⏳', '기록 확인 중…', '서버에서 이번 단계 기록을 확인하고 있어요.'],
         clear: ['🎉', `Stage ${stage + 1} 클리어!`, '다음 단계는 두더지가 더 빠르게 등장해요.'],
-        over: ['😵', `Stage ${stage + 1} 실패`, '오늘의 도전이 끝났어요. 내일 다시 만나요!'],
-        refused: ['😵', '기록이 인정되지 않았어요', refusal],
+        over: [mole(true), `Stage ${stage + 1} 실패`, '오늘의 도전이 끝났어요. 내일 다시 만나요!'],
+        refused: [mole(true), '기록이 인정되지 않았어요', refusal],
         won: ['🏆', '5단계 모두 클리어!', reward?.points ? '대단해요! 포인트가 지급되었어요. 모두에게 클리어 소식이 전해졌어요.' : '오늘 보상은 이미 받았어요.']
       };
       const [icon, title, text] = screens[mode] || screens.intro;
@@ -33,7 +52,7 @@
       root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${icon}</span><p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>${action}<div class="mole-notice" role="status" hidden></div></section>`;
       return;
     }
-    root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b></span><span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b></span></div><div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%"></span></div><p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p><div class="mole-board" aria-label="두더지 구멍 9개">${Array.from({length:9}, (_,i) => `<button type="button" class="mole-hole${i===active ? ' up' : ''}${i===active && hit ? ' hit' : ''}" data-hole="${i}" aria-label="${i===active ? bomb ? '폭탄' : '두더지' : '빈 구멍'}">${i===active ? bomb ? '💣' : hit ? '😵' : '🐹' : ''}</button>`).join('')}</div><div class="mole-notice" role="status" hidden></div></section>`;
+    root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b></span><span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b></span></div><div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%"></span></div><p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p><div class="mole-board" aria-label="두더지 구멍 9개">${Array.from({length:9}, (_,i) => `<button type="button" class="mole-hole${i===active ? ' up' : ''}${i===active && hit ? ' hit' : ''}" data-hole="${i}" aria-label="${i===active ? bomb ? '폭탄' : '두더지' : '빈 구멍'}">${i===active ? bomb ? '💣' : mole(hit) : ''}</button>`).join('')}</div><div class="mole-notice" role="status" hidden></div></section>`;
   };
   // A cleared stage only counts after the Java server accepts it (it refuses impossibly fast clears).
   const endStage = async success => {

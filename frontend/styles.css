@@ -47,3 +47,9 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .point-history .plus{color:#2f7750}.point-history .minus{color:var(--red)}.point-history time{color:#999;font-size:11px;text-align:right}
 .my-head .btn+.btn{margin-left:8px}
 @media (max-width:700px){.title-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.points-hero{flex-direction:column;align-items:flex-start}}
+
+/* Chat input row: the emoticon button, the text box and the send button share one height. */
+.chat-compose{align-items:stretch}
+.chat-compose .emoticon-toggle{width:45px;height:auto;min-height:45px;padding:0}
+.chat-compose input{min-height:45px}
+.chat-compose .btn{min-height:45px}
