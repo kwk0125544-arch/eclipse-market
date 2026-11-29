@@ -50,12 +50,12 @@ begin
     raise exception 'Invalid title' using errcode = '22023';
   end if;
 
-  if p_price < 1000 or p_price > 100000000 then
+  if p_price < 1000 or p_price > 10000000000 then
     raise exception 'Invalid price' using errcode = '22023';
   end if;
 
   if p_sale_type = 'AUCTION' and (
-    p_buy_now_price is null or p_buy_now_price <= p_price
+    p_buy_now_price is null or p_buy_now_price <= p_price or p_buy_now_price > 10000000000
     or p_duration_seconds < 60 or p_duration_seconds > 604800
   ) then
     raise exception 'Invalid auction settings' using errcode = '22023';

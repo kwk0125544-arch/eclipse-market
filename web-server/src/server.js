@@ -251,6 +251,9 @@ function withImageUrl(product) {
   };
 }
 
+// Highest price for a listing, a buy-now price or a bid: 100억 원 (cars, watches...). Same in database/price_limits.sql.
+const MAX_PRICE = 10_000_000_000;
+
 app.get('/api/health', (_request, response) => {
   response.json({
     service: 'eclipse-market-web',
@@ -342,10 +345,10 @@ app.post('/api/products', receiveProductImage, async (request, response) => {
 
   if (title.length < 2 || title.length > 150 || !description || !category
       || !allowedConditions.has(condition) || !Number.isSafeInteger(price)
-      || price < 1000 || price > 100000000) {
+      || price < 1000 || price > MAX_PRICE) {
     return response.status(400).json({ error: '상품 정보를 다시 확인해 주세요.' });
   }
-  if (type === 'AUCTION' && (!Number.isSafeInteger(buyNowPrice) || buyNowPrice <= price
+  if (type === 'AUCTION' && (!Number.isSafeInteger(buyNowPrice) || buyNowPrice <= price || buyNowPrice > MAX_PRICE
       || !Number.isSafeInteger(durationSeconds) || durationSeconds < 60 || durationSeconds > 604800)) {
     return response.status(400).json({ error: '경매 가격과 진행 시간을 다시 확인해 주세요.' });
   }
@@ -397,7 +400,7 @@ app.post('/api/auctions/:id/bids', async (request, response) => {
   const id = Number(request.params.id);
   const amount = Number(request.body?.amount);
   if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(amount)
-      || amount < 1000 || amount > 100000000) {
+      || amount < 1000 || amount > MAX_PRICE) {
     return response.status(400).json({ error: '입찰 금액을 확인해 주세요.' });
   }
   const { data, error } = await createPublicClient().auth.getUser(token);
