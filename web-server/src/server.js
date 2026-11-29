@@ -106,7 +106,78 @@ app.post('/api/event/mole/start', async (request, response) => {
   const { data, error } = await createUserClient(readAccessToken(request)).rpc('mole_event_start');
   if (error) return response.status(503).json({ error: '이벤트 참여를 시작할 수 없어요.' });
   if (!data) return response.status(409).json({ error: '오늘은 이미 참여했어요. 내일 다시 도전해 주세요.' });
+  // The Java server starts the timer for stage 1 and checks every stage from here on.
+  const run = await requestAuctionServer({ type: 'MOLE_START', requestId: randomUUID(), userId: user.id }).catch(() => null);
+  if (run?.type !== 'MOLE_STARTED') return response.status(503).json({ error: '이벤트 서버에 연결할 수 없어요.' });
   return response.json({ started: true });
+});
+
+// Each later stage starts, and every stage clear is checked, on the Java server.
+app.post('/api/event/mole/stage/:stage/:step', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const stage = Number(request.params.stage);
+  const step = request.params.step;
+  if (!Number.isInteger(stage) || stage < 1 || stage > 5 || !['start', 'clear'].includes(step)) return response.sendStatus(400);
+  let result;
+  try {
+    result = await requestAuctionServer({ type: step === 'start' ? 'MOLE_STAGE_START' : 'MOLE_STAGE_CLEAR',
+      requestId: randomUUID(), userId: user.id, stage });
+  } catch {
+    return response.status(503).json({ error: '이벤트 서버에 연결할 수 없어요.' });
+  }
+  if (result.type === 'MOLE_REJECTED') {
+    const messages = {
+      'Too fast': '기록이 너무 빨라서 인정되지 않았어요.',
+      'Stage not ready': '진행 순서가 맞지 않아요. 오늘의 도전이 끝났어요.'
+    };
+    return response.status(messages[result.message] ? 409 : 503)
+      .json({ error: messages[result.message] || '결과를 저장하지 못했어요.' });
+  }
+  return response.json({ nextStage: result.nextStage ?? null, points: result.points ?? null, balance: result.balance ?? null });
+});
+
+// 포인트와 칭호: balance, shop, buying and wearing a title. The Java server locks the balance while spending.
+app.get('/api/points', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  try {
+    const result = await requestAuctionServer({ type: 'POINT_BALANCE', requestId: randomUUID(), userId: user.id });
+    if (result.type !== 'POINTS') return response.status(503).json({ error: '포인트 정보를 불러올 수 없어요.' });
+    const { type, requestId, ...points } = result;
+    return response.json(points);
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+});
+
+app.post('/api/titles/:titleId/buy', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  try {
+    const result = await requestAuctionServer({ type: 'TITLE_BUY', requestId: randomUUID(), userId: user.id,
+      titleId: String(request.params.titleId).slice(0, 30) });
+    if (result.type !== 'TITLE_BOUGHT') {
+      const messages = { 'Not enough points': '포인트가 부족해요.', 'Already owned': '이미 가진 칭호예요.', 'Unknown title': '없는 칭호예요.' };
+      return response.status(messages[result.message] ? 409 : 503).json({ error: messages[result.message] || '구매하지 못했어요.' });
+    }
+    return response.json({ titleId: result.titleId, balance: result.balance });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+});
+
+app.post('/api/titles/equip', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  try {
+    const result = await requestAuctionServer({ type: 'TITLE_EQUIP', requestId: randomUUID(), userId: user.id,
+      titleId: String(request.body?.titleId || '').slice(0, 30) });
+    if (result.type !== 'TITLE_EQUIPPED') return response.status(409).json({ error: '칭호를 바꾸지 못했어요.' });
+    return response.json({ equipped: result.equipped });
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
 });
 
 function receiveProductImage(request, response, next) {
@@ -199,7 +270,11 @@ app.get('/api/products', async (_request, response) => {
     const auction = Array.isArray(product.auctions) ? product.auctions[0] : product.auctions;
     return !auction || auction.status === 'OPEN';
   });
-  return response.json({ products: listed.map(withImageUrl) });
+  // Sellers' titles (칭호) come from the Java server; the list still loads if it is unavailable.
+  const titles = await requestAuctionServer({ type: 'TITLES_OF', requestId: randomUUID(),
+    userIds: [...new Set(listed.map(product => product.seller_id))] }).catch(() => null);
+  return response.json({ products: listed.map(product =>
+    ({ ...withImageUrl(product), seller_title: titles?.titles?.[product.seller_id] || null })) });
 });
 
 app.get('/api/me/products', async (request, response) => {
@@ -623,7 +698,7 @@ function routeAuctionEvent(event) {
       }
     }));
   }
-  if (event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT') {
+  if (event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT' || event.type === 'MOLE_CLEARED') {
     const message = JSON.stringify(event);
     for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
   }

@@ -46,6 +46,7 @@ let sortMode = 'recommended';
 let shownCount = 10;
 let listType = 'all';
 let profileTab = 'own';
+let likesFilter = 'all';
 let draftImage = '';
 let draftFile = null;
 let toastTimer;
@@ -105,6 +106,7 @@ function fromApiProduct(row) {
     image: row.image_url || 'assets/placeholder.svg',
     sellerId: row.seller_id,
     seller: row.seller_id === signedInUser?.id ? '나' : (sellerProfile?.nickname || '이클립스 판매자'),
+    sellerTitle: row.seller_title || null,
     status: String(auctionData?.status ?? row.status).toLowerCase(),
     createdAt: new Date(row.created_at).getTime(),
     endsAt: auctionData?.ends_at ? new Date(auctionData.ends_at).getTime() : null,
@@ -217,6 +219,7 @@ function setAccount(user) {
   if (changedUser) {
     remoteLikes = new Set();
     myActivity = { bidProductIds: [], wonProductIds: [] };
+    pointsInfo = null;
     state.chats = state.chats.filter(chat => !chat.remote);
     save();
     if (route()[0] === 'chat') render();
@@ -511,16 +514,24 @@ function renderHome(page) {
   const isHome = !page && !searchQuery && selectedCategory==='전체';
   const isLikes = page==='likes';
   let products = isLikes?state.products.filter(product=>isLiked(product.id) && (!signedInUser || product.remote)):filteredProducts(type);
+  const likedAll = isLikes ? products : [];
+  // 찜한 상품: what can still be bought first; filter by 판매·경매 중 / 거래 끝남.
+  if (isLikes) products = openFirst(products.filter(product => likesFilter === 'all' || (likesFilter === 'open') === (product.status === 'open')));
   const auctionItems = state.products.filter(p=>p.type==='auction'&&p.status==='open'&&(!signedInUser || p.remote)).sort((a,b)=>a.endsAt-b.endsAt).slice(0,4);
   const title = isLikes?'찜한 상품':searchQuery?`‘${escapeHtml(searchQuery)}’ 검색 결과`:page==='auction'?'실시간 경매':page==='market'?'중고거래':'취향을 발견하는 오늘의 상품';
   app.innerHTML = `${isHome?hero():`<div class="page-title"><h1>${title}</h1><p>${isLikes?'마음에 담아둔 물건을 다시 만나보세요.':page==='auction'?'지금의 입찰이, 새로운 취향의 시작.':page==='market'?'전국 어디서든, 좋은 물건과 새로운 만남.':'마음에 드는 상품을 찾아보세요.'}</p></div>`}
     ${!isLikes?`<div class="categories" id="categories">${categoryButtons()}</div>`:''}
     ${isHome && auctionItems.length?`<section class="section"><div class="section-heading"><div><h2>곧 마감되는 경매 <span class="label-live"><i class="live-dot"></i> LIVE</span></h2><p>망설이는 사이, 누군가의 취향이 될지도 몰라요.</p></div><a href="#/auction">전체 보기 ${icon('chevron')}</a></div><div class="grid auction-grid">${auctionItems.map(card).join('')}</div></section><hr class="divider">`:''}
     <section class="section"><div class="section-heading"><div><h2>${isHome?title:isLikes?'나의 위시리스트':selectedCategory==='전체'?'지금 만나볼 수 있는 상품':selectedCategory}</h2>${isHome?'<p>지금 이클립스에서 찾은, 당신을 위한 발견.</p>':''}</div><span class="result-count">${products.length}개 상품</span></div>
+    ${isLikes?`<div class="filter-row"><div class="browse-tabs">${[['all',`전체 ${likedAll.length}`],['open',`판매·경매 중 ${likedAll.filter(p=>p.status==='open').length}`],['closed',`거래 끝남 ${likedAll.filter(p=>p.status!=='open').length}`]].map(([value,label])=>`<button class="chip ${likesFilter===value?'active':''}" data-action="likes-filter" data-filter="${value}">${label}</button>`).join('')}</div></div>`:''}
     ${!isLikes?`<div class="filter-row"><div class="browse-tabs">${[['all','전체'],['sale','일반 거래'],['auction','경매']].map(([value,label])=>`<button class="chip ${type===value?'active':''}" data-action="filter-type" data-type="${value}">${label}</button>`).join('')}</div><select aria-label="상품 정렬" id="sort">${[['recommended','추천순'],['latest','최신순'],['low','낮은 가격순'],['high','높은 가격순'],['ending','마감 임박순']].map(([value,label])=>`<option value="${value}" ${sortMode===value?'selected':''}>${label}</option>`).join('')}</select></div>`:''}
     <div class="grid">${products.length?products.slice(0,shownCount).map(card).join(''):emptyState(isLikes?'아직 찜한 상품이 없어요':'조건에 맞는 상품이 없어요',isLikes?'상품의 하트를 눌러 마음에 드는 물건을 모아보세요.':'다른 검색어 또는 카테고리로 찾아보세요.')}</div>
     ${products.length>shownCount?'<button class="btn load-more" data-action="more">상품 더 보기</button>':''}</section>
     ${!isLikes?`<aside class="intro-banner"><div><h3>잠들어 있던 물건에, 새로운 시작을.</h3><p>정해진 가격으로 판매하거나, 경매로 새로운 가치를 발견하세요.</p></div><a href="#/sell">내 상품 판매하기 &nbsp; →</a></aside>`:''}`;
+}
+// 칭호: shown next to a nickname (seller, bid history, 내 상점).
+function titleBadge(title) {
+  return title ? ` <span class="title-badge">${escapeHtml(title)}</span>` : '';
 }
 // Real auctions: bid history from the server, nicknames already masked there (울*라). databaseId -> history
 const bidHistory = new Map();
@@ -534,7 +545,7 @@ function bidsTable(product) {
     const loading = product.remote && (product.count || 0) > 0 && !bidHistory.has(product.databaseId);
     return `<p class="helper">${loading ? '입찰 기록을 불러오는 중이에요.' : '아직 입찰이 없어요. 첫 번째 입찰자가 되어보세요.'}</p>`;
   }
-  return `<table class="bid-table"><thead><tr><th>입찰자</th><th>입찰 금액</th><th>시간</th></tr></thead><tbody>${bids.slice(0,7).map(bid=>`<tr><td>${escapeHtml(bid.name)}${bid.mine||bid.name==='나'?' <span class="tag red">나</span>':''}</td><td>${money(bid.amount)}원</td><td>${timeLabel(bid.time)}</td></tr>`).join('')}</tbody></table>`;
+  return `<table class="bid-table"><thead><tr><th>입찰자</th><th>입찰 금액</th><th>시간</th></tr></thead><tbody>${bids.slice(0,7).map(bid=>`<tr><td>${escapeHtml(bid.name)}${titleBadge(bid.title)}${bid.mine||bid.name==='나'?' <span class="tag red">나</span>':''}</td><td>${money(bid.amount)}원</td><td>${timeLabel(bid.time)}</td></tr>`).join('')}</tbody></table>`;
 }
 function bidPanel(product) {
   const people = product.remote ? bidHistory.get(product.databaseId)?.bidderCount : new Set(product.bids.map(bid => bid.name)).size;
@@ -552,7 +563,7 @@ async function loadBidHistory(product) {
     if (!reply) return;
     bidHistory.set(product.databaseId, {
       bidderCount: Number(reply.bidderCount),
-      bids: reply.bids.map(bid => ({ id: bid.id, name: bid.bidder, mine: bid.mine, amount: Number(bid.amount), time: new Date(bid.at).getTime() }))
+      bids: reply.bids.map(bid => ({ id: bid.id, name: bid.bidder, title: bid.title, mine: bid.mine, amount: Number(bid.amount), time: new Date(bid.at).getTime() }))
     });
     showBidPanel(product);
   } catch { /* The panel keeps its last state; opening the page again retries. */ }
@@ -562,7 +573,7 @@ function addBidToHistory(event) {
   const product = getProduct(`db-${event.auctionId}`);
   const history = product && bidHistory.get(product.databaseId);
   if (!history || event.bidId == null || history.bids.some(bid => bid.id === Number(event.bidId))) return;
-  history.bids.unshift({ id: Number(event.bidId), name: event.bidder, mine: Boolean(event.mine),
+  history.bids.unshift({ id: Number(event.bidId), name: event.bidder, title: event.bidderTitle, mine: Boolean(event.mine),
     amount: Number(event.currentPrice), time: new Date(event.at).getTime() });
   history.bids.sort((a, b) => b.amount - a.amount || b.id - a.id);
   // The new row shows at once; the participant count is checked with the server right after.
@@ -580,13 +591,13 @@ function renderDetail(id) {
   app.innerHTML = `<div class="breadcrumb"><a href="#/">홈</a><span>›</span><span>${product.category}</span><span>›</span><span>${auction?'실시간 경매':'중고거래'}</span></div>
   <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 <span data-view-count="${product.id}">${product.views}</span> · 찜 <span data-like-count="${product.id}">${likeCount(product)}</span></span></div></div>
   <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span>${product.remote?'':'<span class="tag demo">체험용</span>'}</div><h1>${escapeHtml(product.title)}</h1>${product.remote?'':'<p class="notice-inline demo-notice">체험용 예시 상품이에요. 입찰, 즉시구매, 찜은 이 브라우저에서만 흉내 내고 실제로 저장되지 않아요.</p>'}
-  <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div><span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span></div>
+  <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b>${titleBadge(product.sellerTitle)}<small>이클립스의 취향을 나누는 상점</small></div><span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span></div>
   <div class="price-caption">${closed?(product.status==='sold'?'거래 확정 금액':'마지막 입찰가'):auction?'현재 최고 입찰가':'판매 가격'}</div><div class="detail-price">${money(product.price)}<small>원</small></div>
   ${auction?`<div class="auction-clock"><span>${icon('clock')} ${closed?'경매가 종료되었어요':'경매 마감까지'}</span><b data-timer="${id}">${remaining(product)}</b></div>`:''}
-  <dl class="facts">${auction?`<dt>즉시구매가</dt><dd>${money(product.buyNow)}원</dd><dt>입찰 단위</dt><dd>${money(product.increment)}원 이상</dd>`:''}<dt>상품 상태</dt><dd>${product.condition}</dd><dt>배송 방법</dt><dd>전국 택배 · 배송비는 판매자와 협의</dd></dl>
+  <dl class="facts">${auction?`<dt>즉시구매가</dt><dd>${product.buyNow?`${money(product.buyNow)}원`:'없음'}</dd><dt>입찰 단위</dt><dd>${money(product.increment)}원 이상</dd>`:''}<dt>상품 상태</dt><dd>${product.condition}</dd><dt>배송 방법</dt><dd>전국 택배 · 배송비는 판매자와 협의</dd></dl>
   ${closed?`<div class="success-box">${product.status==='sold'?`${eligible?'거래가 확정되었어요.':'다른 구매자와 거래가 확정되었어요.'}<br>${eligible?'전용 채팅방에서 배송과 거래 일정을 이야기하세요.':'다른 경매 상품을 둘러보세요.'}`:'입찰 없이 경매가 마감되었어요.'}</div>${product.status==='sold'&&eligible?`<button class="btn primary" data-action="chat" data-id="${id}">거래 채팅방으로 이동 ${icon('arrow')}</button>`:`<a class="btn" href="#/auction">다른 경매 둘러보기</a>`}`:
   own?'<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>':
-  auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" max="${product.buyNow}" step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts"><button type="button" data-action="increment" data-amount="5000">+5,000원</button><button type="button" data-action="increment" data-amount="10000">+10,000원</button><button type="button" data-action="increment" data-amount="50000">+50,000원</button></div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button><button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button><button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
+  auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" ${product.buyNow?`max="${product.buyNow}"`:''} step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts"><button type="button" data-action="increment" data-amount="5000">+5,000원</button><button type="button" data-action="increment" data-amount="10000">+10,000원</button><button type="button" data-action="increment" data-amount="50000">+50,000원</button></div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button>${product.buyNow?`<button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button>`:''}<button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
   `<div class="action-row"><button class="btn heart-btn ${isLiked(id)?'liked':''}" data-action="like" data-id="${id}" aria-label="${isLiked(id)?'찜 해제':'찜하기'}" aria-pressed="${isLiked(id)}">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
   ${auction&&!closed&&!product.remote?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
   <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div>${auction?`<div class="panel" id="bid-panel" data-id="${product.id}">${bidPanel(product)}</div>`:`<div class="panel"><h2>거래 안내</h2><p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p></div>`}</section>`;
@@ -636,6 +647,58 @@ function renderSell() {
   <div id="auction-fields" hidden><div class="form-grid"><label class="field">즉시구매가 (원)<input type="number" name="buyNow" min="1000" max="100000000" step="1000" placeholder="예) 150000"></label><label class="field">경매 진행 시간<select name="duration"><option value="86400">24시간</option><option value="259200">3일</option><option value="604800">7일</option><option value="60">1분 · 시안 체험용</option></select></label></div><p class="helper">최소 입찰 단위는 5,000원이에요. 마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.</p></div></section>
   <p class="notice-inline">상품 정보와 사진은 계정에 연결되어 Supabase에 안전하게 저장됩니다.</p><button type="submit" class="btn primary sell-submit">상품 등록하기 ${icon('arrow')}</button></form></div>`;
 }
+// 포인트 상점: balance and titles come from the Java server (it locks the balance while spending).
+let pointsInfo = null;
+let pointsLoading = false;
+async function loadPoints() {
+  if (!signedInUser || pointsLoading) return;
+  pointsLoading = true;
+  try {
+    const response = await fetch('/api/points');
+    if (!response.ok) return;
+    pointsInfo = await response.json();
+    if (['points', 'my'].includes(route()[0])) render();
+  } catch { /* Shown again the next time the page opens. */ }
+  finally { pointsLoading = false; }
+}
+const pointReasons = { MOLE_CLEAR: '두더지 이벤트 클리어', TITLE: '칭호 구매' };
+function renderPoints() {
+  if (!signedInUser) {
+    app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>포인트와 칭호를 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
+    return;
+  }
+  if (!pointsInfo) {
+    app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>포인트 정보를 불러오는 중이에요.</p></div>`;
+    void loadPoints();
+    return;
+  }
+  const info = pointsInfo;
+  const labelOf = id => info.titles.find(title => title.id === id)?.label || id;
+  app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>이벤트로 모은 포인트로 칭호를 사서 닉네임 옆에 달아 보세요.</p></div>
+    <section class="points-hero"><div><small>보유 포인트</small><strong>${money(info.balance)}<span>P</span></strong>${info.equipped ? `<p>지금 칭호 ${titleBadge(labelOf(info.equipped))}</p>` : '<p>아직 단 칭호가 없어요.</p>'}</div><a class="btn" href="#/event">🎯 포인트 모으기 · 두더지 이벤트</a></section>
+    <section class="section"><div class="section-heading"><div><h2>칭호</h2><p>칭호는 판매자 정보와 입찰 기록에서 닉네임 옆에 보여요.</p></div></div>
+    <div class="title-grid">${info.titles.map(title => {
+      const owned = info.owned.includes(title.id), wearing = info.equipped === title.id;
+      const button = wearing ? '<button class="btn" data-action="equip-title" data-title="">칭호 떼기</button>'
+        : owned ? `<button class="btn dark" data-action="equip-title" data-title="${escapeHtml(title.id)}">달기</button>`
+        : `<button class="btn primary" data-action="buy-title" data-title="${escapeHtml(title.id)}" ${info.balance < title.price ? 'disabled' : ''}>${money(title.price)}P로 사기</button>`;
+      return `<div class="title-card${wearing ? ' wearing' : ''}"><span class="title-badge big">${escapeHtml(title.label)}</span><small>${owned ? (wearing ? '사용 중' : '보유 중') : `${money(title.price)}P`}</small>${button}</div>`;
+    }).join('')}</div></section>
+    <section class="section"><div class="section-heading"><div><h2>포인트 내역</h2></div></div>${info.history.length ? `<ul class="point-history">${info.history.map(entry => `<li><span>${escapeHtml(pointReasons[entry.reason] || entry.reason)}${entry.reason === 'TITLE' ? ` · ${escapeHtml(labelOf(entry.ref))}` : ''}</span><b class="${entry.amount < 0 ? 'minus' : 'plus'}">${entry.amount > 0 ? '+' : ''}${money(entry.amount)}P</b><time>${new Date(entry.at).toLocaleDateString('ko-KR')} ${timeLabel(entry.at)}</time></li>`).join('')}</ul>` : '<p class="helper">아직 포인트 내역이 없어요. 두더지 이벤트를 클리어하면 300P를 받아요.</p>'}</section>`;
+}
+async function pointAction(url, body, done) {
+  if (!requireLogin('포인트를 쓰려면 먼저 로그인해 주세요.')) return;
+  try {
+    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) { toast(result.error || '처리하지 못했어요.'); return; }
+    toast(done);
+  } catch { toast('경매 서버에 연결할 수 없어요.'); }
+  pointsInfo = null;
+  await loadPoints();
+}
+// 내 상점 lists: things still on sale first, then the newest.
+const openFirst = list => [...list].sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || b.createdAt - a.createdAt);
 function renderMy() {
   if (!signedInUser) {
     app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>내 상품과 거래 내역을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
@@ -644,9 +707,11 @@ function renderMy() {
   const own = state.products.filter(p => p.remote && p.sellerId === signedInUser.id);
   const bids = state.products.filter(p => p.remote && myActivity.bidProductIds.includes(Number(p.databaseId)));
   const won = state.products.filter(p => p.remote && myActivity.wonProductIds.includes(Number(p.databaseId)));
-  const lists = {bids,own,won};
+  const lists = {bids: openFirst(bids), own: openFirst(own), won: openFirst(won)};
   const nickname = signedInUser.nickname || signedInUser.email?.split('@')[0] || '사용자';
-  app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>나의 상품과 거래 내역</p></div><div class="my-head"><span class="avatar mine">${escapeHtml(nickname.slice(0,1))}</span><div><h2>${escapeHtml(nickname)}님의 상점</h2><p>등록 ${own.length}개 · 참여 경매 ${myActivity.bidProductIds.length}개 · 낙찰 ${myActivity.wonProductIds.length}개</p></div><a class="btn primary" href="#/sell">${icon('plus')} 상품 판매하기</a></div><div class="browse-tabs">${[['bids',`참여한 경매 ${myActivity.bidProductIds.length}`],['won',`낙찰·구매 ${myActivity.wonProductIds.length}`],['own',`판매 상품 ${own.length}`]].map(([key,label])=>`<button class="chip ${profileTab===key?'active':''}" data-action="profile-tab" data-tab="${key}">${label}</button>`).join('')}</div><section class="section"><div class="grid">${lists[profileTab].length?lists[profileTab].map(card).join(''):emptyState('아직 거래 내역이 없어요','이 계정의 상품과 거래 내역이 여기에 표시돼요.')}</div></section>`;
+  if (!pointsInfo) void loadPoints();
+  const wearing = pointsInfo?.equipped ? pointsInfo.titles.find(title => title.id === pointsInfo.equipped)?.label : null;
+  app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>나의 상품과 거래 내역</p></div><div class="my-head"><span class="avatar mine">${escapeHtml(nickname.slice(0,1))}</span><div><h2>${escapeHtml(nickname)}님의 상점${titleBadge(wearing)}</h2><p>등록 ${own.length}개 · 참여 경매 ${myActivity.bidProductIds.length}개 · 낙찰 ${myActivity.wonProductIds.length}개${pointsInfo ? ` · 포인트 ${money(pointsInfo.balance)}P` : ''}</p></div><a class="btn" href="#/points">포인트 상점</a><a class="btn primary" href="#/sell">${icon('plus')} 상품 판매하기</a></div><div class="browse-tabs">${[['bids',`참여한 경매 ${myActivity.bidProductIds.length}`],['won',`낙찰·구매 ${myActivity.wonProductIds.length}`],['own',`판매 상품 ${own.length}`]].map(([key,label])=>`<button class="chip ${profileTab===key?'active':''}" data-action="profile-tab" data-tab="${key}">${label}</button>`).join('')}</div><section class="section"><div class="grid">${lists[profileTab].length?lists[profileTab].map(card).join(''):emptyState('아직 거래 내역이 없어요','이 계정의 상품과 거래 내역이 여기에 표시돼요.')}</div></section>`;
 }
 function chatDraft() {
   const input = document.querySelector('#chat-form [name="message"]');
@@ -677,6 +742,7 @@ function render() {
   else if (page==='chat') renderChat(id);
   else if (page==='sell') renderSell();
   else if (page==='my') renderMy();
+  else if (page==='points') renderPoints();
   else renderHome(page);
   restoreChatDraft(draft);
   const nav=page==='event'?'event':page==='auction'?'auction':page==='market'?'sale':'all';
@@ -717,7 +783,7 @@ function placeBid(id,amount,name) {
   const minimum=(product.remote ? product.version > 0 : product.bids.length)
     ?product.price+product.increment:product.startPrice;
   if(!Number.isSafeInteger(amount)||amount<minimum) {toast(`${money(minimum)}원 이상 입력해 주세요.`);return;}
-  if(amount>=product.buyNow) {showBuyModal(id);return;}
+  if(product.buyNow&&amount>=product.buyNow) {showBuyModal(id);return;}
   product.price=amount;
   product.bids.unshift({name,amount,time:Date.now()});
   product.count=(product.count||product.bids.length-1)+1;
@@ -763,6 +829,22 @@ function applyBidEvent(event) {
   product.count = Number(event.version);
   product.endsAt = new Date(event.endsAt).getTime();
   save(); render();
+  showBidEffect(event);
+}
+// 입찰 효과: every screen showing this auction sees the new bid land (price pops, a bubble rises).
+function showBidEffect(event) {
+  const id = `db-${event.auctionId}`;
+  const pop = element => { element.classList.remove('bid-flash'); void element.offsetWidth; element.classList.add('bid-flash'); };
+  document.querySelectorAll(`a[href="#/product/${id}"] .price`).forEach(pop);
+  if (route()[0] !== 'product' || route()[1] !== id) return;
+  const price = document.querySelector('.detail-price');
+  if (!price) return;
+  pop(price);
+  const bubble = document.createElement('div');
+  bubble.className = `bid-burst${event.mine ? ' mine' : ''}`;
+  bubble.textContent = `▲ ${money(Number(event.currentPrice))}원 · ${event.mine ? '내 입찰' : `${event.bidder || '새 입찰'}${event.bidderTitle ? ` ${event.bidderTitle}` : ''}`}`;
+  price.after(bubble);
+  setTimeout(() => bubble.remove(), 2600);
 }
 const liveProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 let liveSocket;
@@ -783,6 +865,9 @@ function connectLiveBids() {
       if (event.type === 'FAVORITE_COUNT') {
         const product = state.products.find(item => item.remote && item.databaseId === Number(event.productId));
         if (product) { product.likes = Number(event.count); updateLikeUI(product.id); }
+      }
+      if (event.type === 'MOLE_CLEARED') {
+        toast(`🐹 ${event.title ? `${event.title} ` : ''}${event.player}님이 두더지 이벤트를 클리어했어요!`);
       }
       if (event.type === 'OUTBID') {
         toast(`"${event.title}" 경매에서 입찰가가 밀렸어요. 현재 ${money(Number(event.currentPrice))}원`);
@@ -956,10 +1041,13 @@ document.addEventListener('click',event=>{
   }
   if(action==='more') {shownCount+=10;render();}
   if(action==='profile-tab') {profileTab=button.dataset.tab;render();}
+  if(action==='likes-filter') {likesFilter=button.dataset.filter;render();}
+  if(action==='buy-title') void pointAction(`/api/titles/${encodeURIComponent(button.dataset.title)}/buy`, null, '칭호를 샀어요. "달기"를 누르면 닉네임 옆에 보여요.');
+  if(action==='equip-title') void pointAction('/api/titles/equip', { titleId: button.dataset.title }, button.dataset.title ? '칭호를 달았어요.' : '칭호를 뗐어요.');
   if(action==='increment') {
     const input=document.querySelector('#bid-amount');
     const product=getProduct(route()[1]);
-    input.value=Math.min(Number(input.value)+Number(button.dataset.amount),product.buyNow);
+    input.value=product.buyNow?Math.min(Number(input.value)+Number(button.dataset.amount),product.buyNow):Number(input.value)+Number(button.dataset.amount);
   }
   if(action==='buy') showBuyModal(id);
   if(action==='confirm-buy') {
@@ -1039,7 +1127,9 @@ window.addEventListener('hashchange',()=>{
   pendingView = page === 'product' ? route()[1] : null;
   dialog.close();render();window.scrollTo(0,0);
   if (page === 'chat' && signedInUser) void loadRemoteChats();
+  if ((page === 'points' || page === 'my') && signedInUser) void loadPoints(); // Points may have changed elsewhere.
 });
+window.addEventListener('mole:complete', () => { pointsInfo = null; });
 window.addEventListener('storage',event=>{if(event.key===storageKey){state=readState();render();}});
 async function syncAccount() {
   try {

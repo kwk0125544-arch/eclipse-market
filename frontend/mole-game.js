@@ -1,4 +1,4 @@
-/* Event mini-game. Rewards shown here are demo codes until a coupon API exists. */
+/* Event mini-game. The browser draws it; the Java server checks every stage and pays the points. */
 (() => {
   const STAGE_CONFIG = Object.freeze([
     { seconds: 15, target: 10, interval: 1000, visible: 900 },
@@ -8,6 +8,8 @@
     { seconds: 15, target: 20, interval: 450, visible: 400 }
   ]);
   let root, stage = 0, score = 0, remaining = 0, mode = 'intro', active = -1, bomb = false, hit = false, checking = false;
+  let refusal = '', reward = null;
+  const REWARD_POINTS = 300;
   let tick, spawn, hide, flash, sequence = 0;
   const clearTimers = () => { [tick, spawn, hide, flash].forEach(clearTimeout); tick = spawn = hide = flash = null; sequence++; };
   const notice = message => { const el = root?.querySelector('.mole-notice'); if (el) { el.textContent = message; el.hidden = false; flash = setTimeout(() => { if (el.isConnected) el.hidden = true; }, 900); } };
@@ -15,13 +17,44 @@
     if (!root?.isConnected) return;
     const config = STAGE_CONFIG[stage];
     if (mode !== 'playing') {
-      const intro = mode === 'intro', won = mode === 'won', cleared = mode === 'clear', blocked = mode === 'blocked';
-      root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${won ? '🎟️' : cleared ? '🎉' : mode === 'over' ? '😵' : '🐹'}</span><p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${intro ? '5단계 두더지 잡고<br>3,000원 쿠폰 받자!' : blocked ? '오늘은 이미 참여했어요' : won ? '5단계 모두 클리어!' : cleared ? `Stage ${stage + 1} 클리어!` : `Stage ${stage + 1} 실패`}</h1><p>${intro ? '한국 시간 기준 하루 한 번 참여할 수 있어요. 시작하면 오늘의 참여권을 사용합니다.' : blocked ? '내일 다시 도전해 주세요.' : won ? '대단해요! 아래는 이벤트 데모 쿠폰입니다.' : cleared ? '다음 단계는 두더지가 더 빠르게 등장해요.' : '오늘의 도전이 끝났어요. 내일 다시 만나요!'}</p>${won ? '<div class="mole-coupon"><b>3,000원 할인 쿠폰</b><code>ECLIPSE-MOLE-3000</code><small>데모 코드 · 실제 결제에는 적용되지 않습니다</small></div><button class="btn primary" data-mole="copy">코드 복사</button>' : intro || cleared ? `<button class="btn primary" data-mole="${intro ? 'start' : 'next'}">${intro ? '게임 시작' : '다음 단계 도전'}</button>` : ''}<div class="mole-notice" role="status" hidden></div></section>`;
+      const screens = {
+        intro: ['🐹', `5단계 두더지 잡고<br>${REWARD_POINTS} 포인트 받자!`, '한국 시간 기준 하루 한 번 참여할 수 있어요. 시작하면 오늘의 참여권을 사용합니다.'],
+        blocked: ['🐹', '오늘은 이미 참여했어요', '내일 다시 도전해 주세요.'],
+        checking: ['⏳', '기록 확인 중…', '서버에서 이번 단계 기록을 확인하고 있어요.'],
+        clear: ['🎉', `Stage ${stage + 1} 클리어!`, '다음 단계는 두더지가 더 빠르게 등장해요.'],
+        over: ['😵', `Stage ${stage + 1} 실패`, '오늘의 도전이 끝났어요. 내일 다시 만나요!'],
+        refused: ['😵', '기록이 인정되지 않았어요', refusal],
+        won: ['🏆', '5단계 모두 클리어!', reward?.points ? '대단해요! 포인트가 지급되었어요. 모두에게 클리어 소식이 전해졌어요.' : '오늘 보상은 이미 받았어요.']
+      };
+      const [icon, title, text] = screens[mode] || screens.intro;
+      const action = mode === 'won'
+        ? `<div class="mole-coupon"><b>+${reward?.points || 0}P</b><small>보유 포인트 ${Number(reward?.balance || 0).toLocaleString('ko-KR')}P</small></div><a class="btn primary" href="#/points">포인트 상점 가기</a>`
+        : mode === 'intro' || mode === 'clear' ? `<button class="btn primary" data-mole="${mode === 'intro' ? 'start' : 'next'}">${mode === 'intro' ? '게임 시작' : '다음 단계 도전'}</button>` : '';
+      root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${icon}</span><p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>${action}<div class="mole-notice" role="status" hidden></div></section>`;
       return;
     }
     root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b></span><span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b></span></div><div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%"></span></div><p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p><div class="mole-board" aria-label="두더지 구멍 9개">${Array.from({length:9}, (_,i) => `<button type="button" class="mole-hole${i===active ? ' up' : ''}${i===active && hit ? ' hit' : ''}" data-hole="${i}" aria-label="${i===active ? bomb ? '폭탄' : '두더지' : '빈 구멍'}">${i===active ? bomb ? '💣' : hit ? '😵' : '🐹' : ''}</button>`).join('')}</div><div class="mole-notice" role="status" hidden></div></section>`;
   };
-  const endStage = success => { clearTimers(); active = -1; mode = success ? stage === 4 ? 'won' : 'clear' : 'over'; view(); if (mode === 'won') window.dispatchEvent(new CustomEvent('mole:complete', { detail: { stages: 5, couponCode: 'ECLIPSE-MOLE-3000', demo: true } })); };
+  // A cleared stage only counts after the Java server accepts it (it refuses impossibly fast clears).
+  const endStage = async success => {
+    clearTimers(); active = -1;
+    if (!success) { mode = 'over'; view(); return; }
+    mode = 'checking'; view();
+    const token = sequence;
+    try {
+      const response = await fetch(`/api/event/mole/stage/${stage + 1}/clear`, { method: 'POST' });
+      const result = await response.json().catch(() => ({}));
+      if (token !== sequence || !root) return;
+      if (!response.ok) { refusal = result.error || '결과를 저장하지 못했어요.'; mode = 'refused'; view(); return; }
+      if (stage === 4) {
+        reward = result; mode = 'won'; view();
+        window.dispatchEvent(new CustomEvent('mole:complete', { detail: { stages: 5, points: result.points, balance: result.balance } }));
+      } else { mode = 'clear'; view(); }
+    } catch {
+      if (token !== sequence || !root) return;
+      refusal = '서버에 연결할 수 없어요.'; mode = 'refused'; view();
+    }
+  };
   const showMole = token => {
     if (token !== sequence || mode !== 'playing') return;
     const previous = active;
@@ -38,11 +71,13 @@
   const click = async event => {
     const action = event.target.closest('[data-mole]')?.dataset.mole;
     if (action === 'start') {
+      // Same "로그인이 필요한 서비스입니다" window as 찜, 채팅, 입찰.
+      if (typeof requireLogin === 'function' && !requireLogin('두더지 이벤트에 참여하려면 먼저 로그인해 주세요.')) return;
       if (checking) return;
       checking = true;
       try {
         const response = await fetch('/api/event/mole/start', { method: 'POST' });
-        if (response.status === 401) return notice('로그인 후 참여해 주세요.');
+        if (response.status === 401) { if (typeof requireLogin === 'function') requireLogin('다시 로그인해 주세요.'); return; }
         if (response.status === 409) { mode = 'blocked'; view(); return; }
         if (!response.ok) return notice('참여 상태를 확인할 수 없어요. 잠시 후 다시 시도해 주세요.');
         start(0);
@@ -50,8 +85,18 @@
       finally { checking = false; }
       return;
     }
-    if (action === 'next') return start(stage + 1);
-    if (action === 'copy') { try { await navigator.clipboard.writeText('ECLIPSE-MOLE-3000'); notice('복사되었습니다'); } catch { notice('복사할 수 없어요'); } return; }
+    if (action === 'next') {
+      if (checking) return;
+      checking = true;
+      try {
+        const response = await fetch(`/api/event/mole/stage/${stage + 2}/start`, { method: 'POST' });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) { refusal = result.error || '다음 단계를 시작하지 못했어요.'; mode = 'refused'; view(); return; }
+        start(stage + 1);
+      } catch { notice('서버에 연결할 수 없어요.'); }
+      finally { checking = false; }
+      return;
+    }
     const hole = event.target.closest('[data-hole]');
     if (!hole || mode !== 'playing' || Number(hole.dataset.hole) !== active || hit) return;
     hit = true;
@@ -61,7 +106,9 @@
   };
   window.MoleGame = {
     STAGE_CONFIG,
-    mount(container) { clearTimers(); root = container; stage = 0; mode = 'intro'; root.addEventListener('click', click); view(); fetch('/api/event/mole/status').then(async response => { if (response.ok && (await response.json()).playedToday && root === container && mode === 'intro') { mode = 'blocked'; view(); } }).catch(() => {}); },
+    // render() runs again on every live update (a bid anywhere, a 찜 count...). Re-mounting would
+    // restart the game in the middle of a stage, so a game already on screen is left alone.
+    mount(container) { if (root === container && container.querySelector('.mole-panel')) return; clearTimers(); root = container; refusal = ''; reward = null; stage = 0; mode = 'intro'; root.addEventListener('click', click); view(); fetch('/api/event/mole/status').then(async response => { if (response.ok && (await response.json()).playedToday && root === container && mode === 'intro') { mode = 'blocked'; view(); } }).catch(() => {}); },
     cleanup() { clearTimers(); root?.removeEventListener('click', click); root = null; }
   };
 })();
