@@ -134,10 +134,11 @@ app.post('/api/event/mole/stage/:stage/:step', async (request, response) => {
     return response.status(messages[result.message] ? 409 : 503)
       .json({ error: messages[result.message] || '결과를 저장하지 못했어요.' });
   }
-  return response.json({ nextStage: result.nextStage ?? null, points: result.points ?? null, balance: result.balance ?? null });
+  return response.json({ nextStage: result.nextStage ?? null, unlockedEmoticons: Boolean(result.unlockedEmoticons),
+    points: result.points ?? null, balance: result.balance ?? null });
 });
 
-// 포인트와 칭호: balance, shop, buying and wearing a title. The Java server locks the balance while spending.
+// 포인트: balance, tickets held, whether the mole emoticons are unlocked, the shop and history.
 app.get('/api/points', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -151,34 +152,47 @@ app.get('/api/points', async (request, response) => {
   }
 });
 
-app.post('/api/titles/:titleId/buy', async (request, response) => {
+// 상품 홍보권: buy a ticket with points, then use it on your own product. The Java server locks the
+// balance while buying and the product while using a ticket.
+app.post('/api/items/:itemId/buy', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
   try {
-    const result = await requestAuctionServer({ type: 'TITLE_BUY', requestId: randomUUID(), userId: user.id,
-      titleId: String(request.params.titleId).slice(0, 30) });
-    if (result.type !== 'TITLE_BOUGHT') {
-      const messages = { 'Not enough points': '포인트가 부족해요.', 'Already owned': '이미 가진 칭호예요.', 'Unknown title': '없는 칭호예요.' };
+    const result = await requestAuctionServer({ type: 'ITEM_BUY', requestId: randomUUID(), userId: user.id,
+      itemId: String(request.params.itemId).slice(0, 30) });
+    if (result.type !== 'ITEM_BOUGHT') {
+      const messages = { 'Not enough points': '포인트가 부족해요.', 'Unknown item': '없는 상품이에요.' };
       return response.status(messages[result.message] ? 409 : 503).json({ error: messages[result.message] || '구매하지 못했어요.' });
     }
-    return response.json({ titleId: result.titleId, balance: result.balance });
+    return response.json({ itemId: result.itemId, quantity: result.quantity, balance: result.balance });
   } catch {
     return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
   }
 });
 
-app.post('/api/titles/equip', async (request, response) => {
+app.post('/api/items/:itemId/use', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
+  const productId = Number(request.body?.productId);
+  if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
   try {
-    const result = await requestAuctionServer({ type: 'TITLE_EQUIP', requestId: randomUUID(), userId: user.id,
-      titleId: String(request.body?.titleId || '').slice(0, 30) });
-    if (result.type !== 'TITLE_EQUIPPED') return response.status(409).json({ error: '칭호를 바꾸지 못했어요.' });
-    return response.json({ equipped: result.equipped });
+    const result = await requestAuctionServer({ type: 'ITEM_USE', requestId: randomUUID(), userId: user.id,
+      itemId: String(request.params.itemId).slice(0, 30), productId });
+    if (result.type !== 'ITEM_USED') {
+      const messages = {
+        'No ticket': '가진 이용권이 없어요. 포인트 상점에서 살 수 있어요.',
+        'Not your product': '내 상품에만 쓸 수 있어요.',
+        'Product closed': '판매가 끝난 상품이에요.',
+        'Auctions only': '경매 상품에만 쓸 수 있어요.'
+      };
+      return response.status(messages[result.message] ? 409 : 503).json({ error: messages[result.message] || '이용권을 쓰지 못했어요.' });
+    }
+    return response.json({ productId: result.productId, bumpedAt: result.bumpedAt, highlightUntil: result.highlightUntil, left: result.left });
   } catch {
     return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
   }
 });
+
 
 function receiveProductImage(request, response, next) {
   productImageUpload(request, response, error => {
@@ -254,7 +268,7 @@ app.get('/api/products', async (_request, response) => {
     .from('products')
     .select(`
       id, seller_id, sale_type, title, description, category, condition_grade,
-      price, image_path, status, view_count, created_at,
+      price, image_path, status, view_count, bumped_at, highlight_until, created_at,
       profiles!products_seller_id_fkey(nickname),
       auctions(start_price, current_price, buy_now_price, bid_increment, ends_at, status, version)
     `)
@@ -270,11 +284,7 @@ app.get('/api/products', async (_request, response) => {
     const auction = Array.isArray(product.auctions) ? product.auctions[0] : product.auctions;
     return !auction || auction.status === 'OPEN';
   });
-  // Sellers' titles (칭호) come from the Java server; the list still loads if it is unavailable.
-  const titles = await requestAuctionServer({ type: 'TITLES_OF', requestId: randomUUID(),
-    userIds: [...new Set(listed.map(product => product.seller_id))] }).catch(() => null);
-  return response.json({ products: listed.map(product =>
-    ({ ...withImageUrl(product), seller_title: titles?.titles?.[product.seller_id] || null })) });
+  return response.json({ products: listed.map(withImageUrl) });
 });
 
 app.get('/api/me/products', async (request, response) => {
@@ -560,6 +570,8 @@ app.post('/api/chat/rooms/:id/messages', async (request, response) => {
   try {
     const result = await requestAuctionServer({ type: 'CHAT_SEND', requestId: randomUUID(),
       roomId, userId: user.id, content });
+    if (result.message === 'Mole emoticons locked')
+      return response.status(403).json({ error: '두더지 이모티콘은 두더지 이벤트를 한 번 클리어하면 쓸 수 있어요.' });
     if (result.type !== 'CHAT_MESSAGE_SAVED') return response.status(result.message === 'Not a room member' ? 403 : 503)
       .json({ error: result.message });
     // Java announces CHAT_MESSAGE to both members on every server (see routeAuctionEvent).
@@ -698,7 +710,8 @@ function routeAuctionEvent(event) {
       }
     }));
   }
-  if (event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT' || event.type === 'MOLE_CLEARED') {
+  if (event.type === 'FAVORITE_COUNT' || event.type === 'VIEW_COUNT' || event.type === 'MOLE_CLEARED'
+      || event.type === 'PRODUCT_PROMOTED') {
     const message = JSON.stringify(event);
     for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
   }

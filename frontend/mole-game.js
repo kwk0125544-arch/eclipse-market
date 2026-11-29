@@ -37,17 +37,20 @@
     const config = STAGE_CONFIG[stage];
     if (mode !== 'playing') {
       const screens = {
-        intro: [mole(false), `5단계 두더지 잡고<br>${REWARD_POINTS} 포인트 받자!`, '한국 시간 기준 하루 한 번 참여할 수 있어요. 시작하면 오늘의 참여권을 사용합니다.'],
+        intro: [mole(false), '5단계 두더지 잡고<br>두더지 이모티콘 받자!', `처음 클리어하면 두더지 이모티콘 6종을 무료로, 그다음부터는 클리어할 때마다 ${REWARD_POINTS}포인트를 줘요. 한국 시간 기준 하루 한 번 참여할 수 있고, 시작하면 오늘의 참여권을 사용합니다.`],
         blocked: [mole(false), '오늘은 이미 참여했어요', '내일 다시 도전해 주세요.'],
         checking: ['⏳', '기록 확인 중…', '서버에서 이번 단계 기록을 확인하고 있어요.'],
         clear: ['🎉', `Stage ${stage + 1} 클리어!`, '다음 단계는 두더지가 더 빠르게 등장해요.'],
         over: [mole(true), `Stage ${stage + 1} 실패`, '오늘의 도전이 끝났어요. 내일 다시 만나요!'],
         refused: [mole(true), '기록이 인정되지 않았어요', refusal],
-        won: ['🏆', '5단계 모두 클리어!', reward?.points ? '대단해요! 포인트가 지급되었어요. 모두에게 클리어 소식이 전해졌어요.' : '오늘 보상은 이미 받았어요.']
+        won: ['🏆', '5단계 모두 클리어!', reward?.unlockedEmoticons ? '첫 클리어 보상으로 두더지 이모티콘 6종이 열렸어요! 모두에게 클리어 소식이 전해졌어요.'
+          : reward?.points ? '포인트가 지급되었어요. 포인트로 끌어올리기권과 경매 강조 표시권을 살 수 있어요.' : '오늘 보상은 이미 받았어요.']
       };
       const [icon, title, text] = screens[mode] || screens.intro;
       const action = mode === 'won'
-        ? `<div class="mole-coupon"><b>+${reward?.points || 0}P</b><small>보유 포인트 ${Number(reward?.balance || 0).toLocaleString('ko-KR')}P</small></div><a class="btn primary" href="#/points">포인트 상점 가기</a>`
+        ? reward?.unlockedEmoticons
+          ? '<div class="mole-coupon"><b>🐹 두더지 이모티콘 6종 해금</b><small>채팅의 이모티콘 버튼에서 보낼 수 있어요</small></div><a class="btn primary" href="#/chat">채팅에서 써 보기</a>'
+          : `<div class="mole-coupon"><b>+${reward?.points || 0}P</b><small>보유 포인트 ${Number(reward?.balance || 0).toLocaleString('ko-KR')}P</small></div><a class="btn primary" href="#/points">포인트 상점 가기</a>`
         : mode === 'intro' || mode === 'clear' ? `<button class="btn primary" data-mole="${mode === 'intro' ? 'start' : 'next'}">${mode === 'intro' ? '게임 시작' : '다음 단계 도전'}</button>` : '';
       root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${icon}</span><p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>${action}<div class="mole-notice" role="status" hidden></div></section>`;
       return;
@@ -67,7 +70,7 @@
       if (!response.ok) { refusal = result.error || '결과를 저장하지 못했어요.'; mode = 'refused'; view(); return; }
       if (stage === 4) {
         reward = result; mode = 'won'; view();
-        window.dispatchEvent(new CustomEvent('mole:complete', { detail: { stages: 5, points: result.points, balance: result.balance } }));
+        window.dispatchEvent(new CustomEvent('mole:complete', { detail: { stages: 5, unlockedEmoticons: result.unlockedEmoticons, points: result.points, balance: result.balance } }));
       } else { mode = 'clear'; view(); }
     } catch {
       if (token !== sequence || !root) return;
