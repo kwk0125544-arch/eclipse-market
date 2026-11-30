@@ -287,7 +287,11 @@ app.get('/api/products', async (_request, response) => {
     const auction = Array.isArray(product.auctions) ? product.auctions[0] : product.auctions;
     return !auction || auction.status === 'OPEN';
   });
-  return response.json({ products: listed.map(withImageUrl) });
+  // Sellers' real star ratings (거래 후기) come from the Java server; the list still loads without them.
+  const ratings = await requestAuctionServer({ type: 'SELLER_RATINGS', requestId: randomUUID(),
+    sellerIds: [...new Set(listed.map(product => product.seller_id))] }).catch(() => null);
+  return response.json({ products: listed.map(product =>
+    ({ ...withImageUrl(product), seller_rating: ratings?.ratings?.[product.seller_id] || null })) });
 });
 
 app.get('/api/me/products', async (request, response) => {
@@ -454,6 +458,79 @@ app.delete('/api/products/:id', async (request, response) => {
   } catch {
     return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
   }
+});
+
+// 거래 완료와 후기, 알림함. The Java server checks who may do what (seller, buyer, once only).
+const tradeMessages = {
+  'Not the buyer': '구매자만 할 수 있어요.',
+  'Already completed': '이미 거래 완료된 거래예요.',
+  'Not completed': '거래 완료를 누른 뒤에 후기를 쓸 수 있어요.',
+  'Already reviewed': '이미 후기를 남겼어요.',
+  'Not your product': '내 상품만 판매 확정할 수 있어요.',
+  'Product closed': '이미 판매가 끝난 상품이에요.',
+  'Auctions sell by bidding': '경매 상품은 입찰로 판매돼요.',
+  'No trade': '아직 거래가 없어요.',
+  'Invalid rating': '별점을 1~5개로 골라 주세요.',
+  'Review too long': '후기는 500자까지 쓸 수 있어요.',
+  'Not a room member': '이 채팅방의 참여자가 아니에요.'
+};
+async function tradeCommand(response, command, okType, pick = () => ({})) {
+  try {
+    const result = await requestAuctionServer({ requestId: randomUUID(), ...command });
+    if (result.type !== okType) {
+      const known = tradeMessages[result.message];
+      return response.status(known ? 409 : 503).json({ error: known || '처리하지 못했어요. 다시 시도해 주세요.' });
+    }
+    return response.json(pick(result));
+  } catch {
+    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+  }
+}
+app.get('/api/chat/rooms/:id/trade', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const roomId = Number(request.params.id);
+  if (!Number.isSafeInteger(roomId) || roomId <= 0) return response.sendStatus(400);
+  return tradeCommand(response, { type: 'TRADE_INFO', userId: user.id, roomId }, 'TRADE_INFO',
+    ({ productId, roomType, isSeller, canSell, trade }) => ({ productId, roomType, isSeller, canSell, trade }));
+});
+app.post('/api/chat/rooms/:id/sell', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const roomId = Number(request.params.id);
+  if (!Number.isSafeInteger(roomId) || roomId <= 0) return response.sendStatus(400);
+  return tradeCommand(response, { type: 'TRADE_SELL', userId: user.id, roomId }, 'TRADE_SOLD', ({ productId }) => ({ productId }));
+});
+app.post('/api/trades/:productId/complete', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const productId = Number(request.params.productId);
+  if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
+  return tradeCommand(response, { type: 'TRADE_COMPLETE', userId: user.id, productId }, 'TRADE_COMPLETED');
+});
+app.post('/api/trades/:productId/review', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const productId = Number(request.params.productId);
+  const rating = Number(request.body?.rating);
+  const content = String(request.body?.content || '').slice(0, 500);
+  if (!Number.isSafeInteger(productId) || productId <= 0 || !Number.isInteger(rating)) return response.sendStatus(400);
+  return tradeCommand(response, { type: 'REVIEW_WRITE', userId: user.id, productId, rating, content }, 'REVIEW_SAVED');
+});
+app.get('/api/sellers/:id/reviews', async (request, response) => {
+  const sellerId = String(request.params.id);
+  if (!/^[0-9a-f-]{36}$/i.test(sellerId)) return response.sendStatus(400);
+  return tradeCommand(response, { type: 'SELLER_REVIEWS', sellerId }, 'SELLER_REVIEWS', ({ reviews }) => ({ reviews }));
+});
+app.get('/api/notifications', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  return tradeCommand(response, { type: 'NOTIFICATIONS', userId: user.id }, 'NOTIFICATIONS', ({ items, unread }) => ({ items, unread }));
+});
+app.post('/api/notifications/read', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  return tradeCommand(response, { type: 'NOTIFICATIONS_READ', userId: user.id }, 'NOTIFICATIONS_READ');
 });
 
 app.post('/api/auctions/:id/bids', async (request, response) => {
@@ -788,6 +865,12 @@ function routeAuctionEvent(event) {
   }
   if (event.type === 'CHAT_ROOM_CREATED') {
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_ROOM_CREATED', roomId: event.roomId }));
+  }
+  if (event.type === 'NOTIFICATION') {
+    void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'NOTIFICATION', notification: event.notification }));
+  }
+  if (event.type === 'TRADE_UPDATED') {
+    void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'TRADE_UPDATED', productId: event.productId }));
   }
   if (event.type === 'OUTBID') {
     // Only the person who was winning hears it; who outbid them stays private.

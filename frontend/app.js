@@ -1,6 +1,8 @@
 'use strict';
 
 const icons = {
+  bell: '<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9Z"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0"/>',
+  star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9Z"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/>',
   chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/>',
@@ -106,6 +108,7 @@ function fromApiProduct(row) {
     image: row.image_url || 'assets/placeholder.svg',
     sellerId: row.seller_id,
     seller: row.seller_id === signedInUser?.id ? '나' : (sellerProfile?.nickname || '이클립스 판매자'),
+    sellerRating: row.seller_rating || null,
     bumpedAt: row.bumped_at ? new Date(row.bumped_at).getTime() : null,
     highlightUntil: row.highlight_until ? new Date(row.highlight_until).getTime() : null,
     status: String(auctionData?.status ?? row.status).toLowerCase(),
@@ -217,6 +220,7 @@ function setAccount(user) {
   button.textContent = user ? '계정' : '로그인';
   button.dataset.action = user ? 'auth-account' : 'auth-login';
   void loadRemoteProducts().catch(() => {});
+  void loadAlerts();
   if (changedUser) {
     remoteLikes = new Set();
     myActivity = { bidProductIds: [], wonProductIds: [] };
@@ -264,6 +268,106 @@ async function loadRemoteChats() {
     const active = remote.find(chat => chat.id === route()[1]);
     if (active) await loadRemoteMessages(active);
   } catch { /* The local sample remains available when the server is offline. */ }
+}
+
+// 거래 완료와 후기: what the open chat room's trade bar shows, per room (filled from the server).
+const tradeInfo = new Map();
+const loadingTrade = new Set();
+async function loadTradeInfo(room) {
+  if (!room?.remote || loadingTrade.has(room.databaseId)) return;
+  loadingTrade.add(room.databaseId);
+  try {
+    const response = await fetch(`/api/chat/rooms/${room.databaseId}/trade`);
+    if (!response.ok) return;
+    tradeInfo.set(room.databaseId, await response.json());
+    const bar = document.querySelector('#trade-bar');
+    if (bar && route()[1] === room.id) bar.innerHTML = tradeBar(room);
+  } catch { /* The bar stays empty; opening the room again retries. */ }
+  finally { loadingTrade.delete(room.databaseId); }
+}
+const stars = rating => '★'.repeat(rating) + '☆'.repeat(5 - rating);
+function tradeBar(room) {
+  const info = tradeInfo.get(room.databaseId);
+  if (!info) { void loadTradeInfo(room); return ''; }
+  const trade = info.trade;
+  const product = info.productId;
+  if (!trade) return info.canSell
+    ? `<p>이 분과 거래하기로 했나요?</p><button class="btn primary" data-action="sell-to" data-room="${room.databaseId}">이 분에게 판매 확정</button>`
+    : '';
+  if (trade.status !== 'COMPLETED') return trade.isBuyer
+    ? `<p>물건을 받으셨나요? 받은 뒤에 눌러 주세요.</p><button class="btn primary" data-action="complete-trade" data-product="${product}" data-room="${room.databaseId}">거래 완료</button>`
+    : '<p>거래가 확정됐어요. 구매자가 물건을 받고 <b>거래 완료</b>를 누르면 끝나요.</p>';
+  if (trade.review) return `<p>거래 완료 · 후기 <b class="stars">${stars(trade.review.rating)}</b>${trade.review.content ? ` "${escapeHtml(trade.review.content)}"` : ''}</p>`;
+  return trade.isBuyer
+    ? `<p>거래가 끝났어요. 판매자는 어땠나요?</p><button class="btn primary" data-action="write-review" data-product="${product}" data-room="${room.databaseId}">후기 남기기</button>`
+    : '<p>거래 완료! 구매자의 후기를 기다리고 있어요.</p>';
+}
+async function tradeAction(url, body, done, roomId) {
+  try {
+    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) { toast(result.error || '처리하지 못했어요.'); return false; }
+    toast(done);
+    return true;
+  } catch { toast('서버에 연결할 수 없어요.'); return false; }
+  finally {
+    tradeInfo.delete(roomId);
+    const room = state.chats.find(chat => chat.remote && chat.databaseId === roomId);
+    if (room) void loadTradeInfo(room);
+  }
+}
+let reviewRating = 5;
+function showReviewForm(productId, roomId) {
+  reviewRating = 5;
+  openModal(`${modalHeading('거래 후기 남기기')}<p>판매자와의 거래는 어땠나요? 후기는 판매자 별점에 반영돼요.</p>
+    <div class="star-picker" role="radiogroup" aria-label="별점">${[1,2,3,4,5].map(n => `<button type="button" data-action="review-star" data-star="${n}" aria-label="별 ${n}개" class="on">★</button>`).join('')}</div>
+    <textarea id="review-text" class="review-text" maxlength="500" placeholder="친절했어요, 설명과 같았어요 등 (선택)"></textarea>
+    <div class="action-row"><button class="btn" data-action="close">나중에</button><button class="btn primary" data-action="submit-review" data-product="${productId}" data-room="${roomId}">후기 등록</button></div>`);
+}
+// Seller reviews shown under a product.
+async function loadSellerReviews(product) {
+  const box = document.querySelector('#seller-reviews');
+  if (!box || !product.remote) return;
+  try {
+    const response = await fetch(`/api/sellers/${product.sellerId}/reviews`);
+    const result = response.ok ? await response.json() : { reviews: [] };
+    if (!box.isConnected) return;
+    box.innerHTML = `<h2>판매자 후기 ${product.sellerRating ? `<span class="stars">★ ${Number(product.sellerRating.average).toFixed(1)}</span> <small>(${product.sellerRating.count})</small>` : ''}</h2>${result.reviews.length
+      ? `<ul class="review-list">${result.reviews.map(review => `<li><b class="stars">${stars(review.rating)}</b><p>${escapeHtml(review.content || '(내용 없음)')}</p><small>${escapeHtml(review.buyer)} · ${escapeHtml(review.product)} · ${new Date(review.at).toLocaleDateString('ko-KR')}</small></li>`).join('')}</ul>`
+      : '<p class="helper">아직 후기가 없어요. 거래가 끝나면 구매자가 후기를 남길 수 있어요.</p>'}`;
+  } catch { /* No reviews shown. */ }
+}
+// 알림함: saved notifications (outbid, ending, won, sold, trade done, review).
+let alerts = { items: [], unread: 0 };
+const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐' };
+function showAlertBadge() {
+  const link = document.querySelector('#alert-link'), count = document.querySelector('#alert-count');
+  link.hidden = !signedInUser;
+  count.hidden = !alerts.unread;
+  count.textContent = alerts.unread > 99 ? '99+' : alerts.unread;
+}
+async function loadAlerts() {
+  if (!signedInUser) { alerts = { items: [], unread: 0 }; showAlertBadge(); return; }
+  try {
+    const response = await fetch('/api/notifications');
+    if (!response.ok) return;
+    alerts = await response.json();
+    showAlertBadge();
+    if (route()[0] === 'notifications') render();
+  } catch { /* Kept as it was. */ }
+}
+function renderAlerts() {
+  if (!signedInUser) {
+    app.innerHTML = `<div class="page-title"><h1>알림</h1><p>알림을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
+    return;
+  }
+  app.innerHTML = `<div class="page-title"><h1>알림</h1><p>입찰, 낙찰, 거래, 후기 소식을 모아 보여 줘요.</p></div>${alerts.items.length
+    ? `<ul class="alert-list">${alerts.items.map(item => `<li class="${item.read ? '' : 'unread'}"><a href="${escapeHtml(item.link || '#/')}"><span class="alert-icon">${alertIcons[item.kind] || '🔔'}</span><span><p>${escapeHtml(item.message)}</p><time>${new Date(item.at).toLocaleDateString('ko-KR')} ${timeLabel(item.at)}</time></span></a></li>`).join('')}</ul>`
+    : emptyState('아직 알림이 없어요', '입찰가가 밀리거나 낙찰되면 여기에서 알려 드려요.')}`;
+  if (alerts.unread) {
+    alerts.unread = 0; showAlertBadge();
+    void fetch('/api/notifications/read', { method: 'POST' }).catch(() => {});
+  }
 }
 
 // Messages typed here that the server has not confirmed yet (or that failed).
@@ -520,7 +624,7 @@ function renderHome(page) {
   const isLikes = page==='likes';
   let products = isLikes?state.products.filter(product=>isLiked(product.id) && (!signedInUser || product.remote)):filteredProducts(type);
   const likedAll = isLikes ? products : [];
-  // 찜한 상품: what can still be bought first; filter by 판매·경매 중 / 거래 끝남.
+  // 찜한 상품: what can still be bought first; filter by 판매·경매 중 / 판매완료.
   if (isLikes) products = openFirst(products.filter(product => likesFilter === 'all' || (likesFilter === 'open') === (product.status === 'open')));
   const auctionItems = state.products.filter(p=>p.type==='auction'&&p.status==='open'&&(!signedInUser || p.remote)).sort((a,b)=>Number(isHot(b))-Number(isHot(a)) || a.endsAt-b.endsAt).slice(0,4);
   const title = isLikes?'찜한 상품':searchQuery?`‘${escapeHtml(searchQuery)}’ 검색 결과`:page==='auction'?'실시간 경매':page==='market'?'중고거래':'취향을 발견하는 오늘의 상품';
@@ -528,7 +632,7 @@ function renderHome(page) {
     ${!isLikes?`<div class="categories" id="categories">${categoryButtons()}</div>`:''}
     ${isHome && auctionItems.length?`<section class="section"><div class="section-heading"><div><h2>곧 마감되는 경매 <span class="label-live"><i class="live-dot"></i> LIVE</span></h2><p>망설이는 사이, 누군가의 취향이 될지도 몰라요.</p></div><a href="#/auction">전체 보기 ${icon('chevron')}</a></div><div class="grid auction-grid">${auctionItems.map(card).join('')}</div></section><hr class="divider">`:''}
     <section class="section"><div class="section-heading"><div><h2>${isHome?title:isLikes?'나의 위시리스트':selectedCategory==='전체'?'지금 만나볼 수 있는 상품':selectedCategory}</h2>${isHome?'<p>지금 이클립스에서 찾은, 당신을 위한 발견.</p>':''}</div><span class="result-count">${products.length}개 상품</span></div>
-    ${isLikes?`<div class="filter-row"><div class="browse-tabs">${[['all',`전체 ${likedAll.length}`],['open',`판매·경매 중 ${likedAll.filter(p=>p.status==='open').length}`],['closed',`거래 끝남 ${likedAll.filter(p=>p.status!=='open').length}`]].map(([value,label])=>`<button class="chip ${likesFilter===value?'active':''}" data-action="likes-filter" data-filter="${value}">${label}</button>`).join('')}</div></div>`:''}
+    ${isLikes?`<div class="filter-row"><div class="browse-tabs">${[['all',`전체 ${likedAll.length}`],['open',`판매·경매 중 ${likedAll.filter(p=>p.status==='open').length}`],['closed',`판매완료 ${likedAll.filter(p=>p.status!=='open').length}`]].map(([value,label])=>`<button class="chip ${likesFilter===value?'active':''}" data-action="likes-filter" data-filter="${value}">${label}</button>`).join('')}</div></div>`:''}
     ${!isLikes?`<div class="filter-row"><div class="browse-tabs">${[['all','전체'],['sale','일반 거래'],['auction','경매']].map(([value,label])=>`<button class="chip ${type===value?'active':''}" data-action="filter-type" data-type="${value}">${label}</button>`).join('')}</div><select aria-label="상품 정렬" id="sort">${[['recommended','추천순'],['latest','최신순'],['low','낮은 가격순'],['high','높은 가격순'],['ending','마감 임박순']].map(([value,label])=>`<option value="${value}" ${sortMode===value?'selected':''}>${label}</option>`).join('')}</select></div>`:''}
     <div class="grid">${products.length?products.slice(0,shownCount).map(card).join(''):emptyState(isLikes?'아직 찜한 상품이 없어요':'조건에 맞는 상품이 없어요',isLikes?'상품의 하트를 눌러 마음에 드는 물건을 모아보세요.':'다른 검색어 또는 카테고리로 찾아보세요.')}</div>
     ${products.length>shownCount?'<button class="btn load-more" data-action="more">상품 더 보기</button>':''}</section>
@@ -601,7 +705,7 @@ function renderDetail(id) {
   app.innerHTML = `<div class="breadcrumb"><a href="#/">홈</a><span>›</span><span>${product.category}</span><span>›</span><span>${auction?'실시간 경매':'중고거래'}</span></div>
   <section class="detail-layout"><div><div class="detail-image"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><span class="photo-tag ${auction?'auction':''}">${auction?'LIVE AUCTION':'SECOND HAND'}</span></div><div class="image-caption"><span>상품 사진 1 / 1</span><span>조회 <span data-view-count="${product.id}">${product.views}</span> · 찜 <span data-like-count="${product.id}">${likeCount(product)}</span></span></div></div>
   <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span>${product.remote?'':'<span class="tag demo">체험용</span>'}</div><h1>${escapeHtml(product.title)}</h1>${product.remote?'':'<p class="notice-inline demo-notice">체험용 예시 상품이에요. 입찰, 즉시구매, 찜은 이 브라우저에서만 흉내 내고 실제로 저장되지 않아요.</p>'}
-  <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div><span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span></div>
+  <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div>${product.remote?(product.sellerRating?`<span class="seller-rating">★ ${Number(product.sellerRating.average).toFixed(1)} <span style="color:#aaa">(후기 ${product.sellerRating.count})</span></span>`:'<span class="seller-rating" style="color:#aaa">아직 후기가 없어요</span>'):'<span class="seller-rating">★ 4.9 <span style="color:#aaa">(샘플)</span></span>'}</div>
   <div class="price-caption">${closed?(product.status==='sold'?'거래 확정 금액':'마지막 입찰가'):auction?'현재 최고 입찰가':'판매 가격'}</div><div class="detail-price">${money(product.price)}<small>원</small></div>
   ${auction?`<div class="auction-clock"><span>${icon('clock')} ${closed?'경매가 종료되었어요':'경매 마감까지'}</span><b data-timer="${id}">${remaining(product)}</b></div>`:''}
   <dl class="facts">${auction?`<dt>즉시구매가</dt><dd>${product.buyNow?`${money(product.buyNow)}원`:'없음'}</dd><dt>입찰 단위</dt><dd>${money(bidStep(product))}원 이상</dd>`:''}<dt>상품 상태</dt><dd>${product.condition}</dd><dt>배송 방법</dt><dd>전국 택배 · 배송비는 판매자와 협의</dd></dl>
@@ -610,7 +714,7 @@ function renderDetail(id) {
   auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" ${product.buyNow?`max="${product.buyNow}"`:''} step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts">${[1,2,10].map(times=>`<button type="button" data-action="increment" data-amount="${bidStep(product)*times}">+${money(bidStep(product)*times)}원</button>`).join('')}</div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button>${product.buyNow?`<button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button>`:''}<button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰 후 판매자와 1:1 거래 채팅방이 열려요.</p></form>`:
   `<div class="action-row"><button class="btn heart-btn ${isLiked(id)?'liked':''}" data-action="like" data-id="${id}" aria-label="${isLiked(id)?'찜 해제':'찜하기'}" aria-pressed="${isLiked(id)}">${icon('heart')}</button><button class="btn primary" data-action="chat" data-id="${id}">${icon('chat')} 판매자와 채팅하기</button></div><p class="helper">채팅으로 상품 상태와 거래 방법을 이야기해 보세요.</p>`}
   ${auction&&!closed&&!product.remote?`<details class="demo-tools"><summary>시안 체험 도구 · 가상 입찰과 자동 마감</summary><div><button data-action="other-bid" data-id="${id}">다른 사용자 입찰 체험</button><button data-action="end-soon" data-id="${id}">10초 후 마감 체험</button></div></details>`:''}</div></section>
-  <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div>${auction?`<div class="panel" id="bid-panel" data-id="${product.id}">${bidPanel(product)}</div>`:`<div class="panel"><h2>거래 안내</h2><p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p></div>`}</section>`;
+  <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div>${auction?`<div class="panel" id="bid-panel" data-id="${product.id}">${bidPanel(product)}</div>`:`<div class="panel"><h2>거래 안내</h2><p class="description">판매자에게 채팅을 보내 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p></div>`}${product.remote?'<div class="panel seller-reviews" id="seller-reviews"><h2>판매자 후기</h2></div>':''}</section>`;
 }
 function ensureChat(product) {
   const existing = state.chats.find(chat=>chat.productId===product.id);
@@ -641,7 +745,7 @@ function renderChat(id) {
     return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.remote ? chat.otherName : chat.seller==='나'?'구매자':chat.seller)}</b><p>${escapeHtml(emoticonPreview(last?.text || chat.lastMessage || '대화를 시작해 보세요.'))}</p></div></a>`;
   }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
   <div class="chat-content">${desktopRoom?`<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a><span class="avatar">${escapeHtml((desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자').slice(0,1))}</span><div><h2>${escapeHtml(desktopRoom.remote ? desktopRoom.otherName : view==='buyer'?desktopRoom.seller:'구매자')}</h2><small>${product.type==='auction'?'낙찰 거래 전용 대화방':'상품 문의'}</small></div></div>
-  <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${product.status==='sold'?'거래 확정':'판매 중'} ›</span></a>
+  <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${product.status==='sold'?'거래 확정':'판매 중'} ›</span></a>${desktopRoom.remote?`<div class="trade-bar" id="trade-bar">${tradeBar(desktopRoom)}</div>`:''}
   <div class="messages" id="messages">${desktopRoom.messages.map(message=>message.sender==='system'?`<p class="system-message">${escapeHtml(message.text)}</p>`:`<div class="message ${message.sender===view?'own':''} ${message.pending?'pending':''} ${message.failed?'failed':''}">${messageBody(message.text)}<time>${message.pending?'보내는 중':message.failed?'전송 실패':timeLabel(message.time)}</time></div>`).join('')}</div>
   <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><button class="emoticon-toggle" type="button" data-action="toggle-emoticons" aria-label="이모티콘" aria-expanded="${emoticonTrayOpen}" aria-controls="emoticon-tray"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg></button><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off"><button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>${emoticonTray(emoticonTrayOpen)}
   ${desktopRoom.remote ? '' : `<div class="demo-chat-note"><span>샘플 대화 · 현재 ${view==='buyer'?'구매자':'판매자'} 화면</span><button data-action="switch-chat" data-id="${desktopRoom.id}">${view==='buyer'?'판매자':'구매자'} 화면으로 체험</button></div>`}`:emptyState('새로운 거래의 시작','상품을 고르고 판매자와 이야기를 나눠보세요.')}</div></section>`;
@@ -823,12 +927,14 @@ function render() {
     if (product && pendingView === id) {
       pendingView = null; recordView(product);
       if (product.remote && product.type === 'auction') void loadBidHistory(product); // Fresh each time the page opens.
+      if (product.remote) void loadSellerReviews(product);
     }
   }
   else if (page==='chat') renderChat(id);
   else if (page==='sell') renderSell(route()[1]==='edit' ? getProduct(route()[2]) || { remote: false } : null);
   else if (page==='my') renderMy();
   else if (page==='points') renderPoints();
+  else if (page==='notifications') renderAlerts();
   else renderHome(page);
   restoreChatDraft(draft);
   const nav=page==='points'?'points':page==='event'?'event':page==='auction'?'auction':page==='market'?'sale':'all';
@@ -976,6 +1082,20 @@ function connectLiveBids() {
         toast(event.role === 'buyer' ? '낙찰되었어요! 판매자와 거래 채팅방이 열렸습니다.'
           : '경매가 낙찰되었어요. 낙찰자와 거래 채팅방이 열렸습니다.');
         void loadRemoteChats();
+      }
+      if (event.type === 'NOTIFICATION' && event.notification) {
+        alerts.items.unshift(event.notification); alerts.items = alerts.items.slice(0, 30);
+        alerts.unread += 1; showAlertBadge();
+        // These have no other toast of their own (outbid, ending, won and sold already show one).
+        if (['SOLD_TO_YOU', 'TRADE_DONE', 'REVIEW', 'EXPIRED'].includes(event.notification.kind)) toast(event.notification.message);
+        if (route()[0] === 'notifications') render();
+      }
+      if (event.type === 'TRADE_UPDATED') {
+        for (const room of state.chats.filter(chat => chat.remote && chat.productId === `db-${event.productId}`)) {
+          tradeInfo.delete(room.databaseId);
+          if (route()[1] === room.id) void loadTradeInfo(room);
+        }
+        if (route()[0] === 'my') void loadRemoteProducts().catch(() => {});
       }
       if (event.type === 'CHAT_MESSAGE') {
         // The event already carries the saved message, so it is added to the room
@@ -1140,6 +1260,11 @@ document.addEventListener('click',event=>{
   if(action==='likes-filter') {likesFilter=button.dataset.filter;render();}
   if(action==='buy-item') void pointAction(`/api/items/${encodeURIComponent(button.dataset.item)}/buy`, null, '이용권을 샀어요. 내 상품 상세 화면에서 쓸 수 있어요.');
   if(action==='use-item') void useItem(button.dataset.item, Number(button.dataset.product));
+  if(action==='sell-to') void tradeAction(`/api/chat/rooms/${button.dataset.room}/sell`, null, '판매를 확정했어요. 구매자가 물건을 받고 거래 완료를 누르면 끝나요.', Number(button.dataset.room));
+  if(action==='complete-trade') void tradeAction(`/api/trades/${button.dataset.product}/complete`, null, '거래 완료! 이제 후기를 남길 수 있어요.', Number(button.dataset.room));
+  if(action==='write-review') showReviewForm(button.dataset.product, button.dataset.room);
+  if(action==='review-star') {reviewRating=Number(button.dataset.star);document.querySelectorAll('[data-action="review-star"]').forEach(star=>star.classList.toggle('on',Number(star.dataset.star)<=reviewRating));}
+  if(action==='submit-review') void tradeAction(`/api/trades/${button.dataset.product}/review`, { rating: reviewRating, content: document.querySelector('#review-text')?.value || '' }, '후기를 남겼어요. 고마워요!', Number(button.dataset.room)).then(ok => { if (ok) dialog.close(); });
   if(action==='remove-product') openModal(`${modalHeading('상품을 내릴까요?')}<p>내린 상품은 목록에서 사라지고 다시 올릴 수 없어요.</p><div class="action-row"><button class="btn" data-action="close">취소</button><button class="btn primary" data-action="confirm-remove" data-id="${escapeHtml(id)}">내리기</button></div>`);
   if(action==='confirm-remove') void removeProduct(getProduct(id));
   if(action==='increment') {
