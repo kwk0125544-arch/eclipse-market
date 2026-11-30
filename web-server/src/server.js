@@ -584,28 +584,39 @@ app.get('/api/auctions/:id/bids', async (request, response) => {
   }
 });
 
-app.post('/api/auctions/:id/buy-now', async (request, response) => {
+// 바로구매·즉시구매: a mock payment, so only the chosen method is sent, never card or account numbers.
+// The Java server pays, sells and posts the chat notice in one transaction, for one buyer only.
+const paymentMethods = new Set(['CARD', 'TRANSFER', 'EASY_PAY']);
+app.post('/api/products/:id/purchase', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
-  const id = Number(request.params.id);
-  if (!Number.isSafeInteger(id) || id <= 0) return response.status(400).json({ error: '상품 정보를 확인해 주세요.' });
+  const productId = Number(request.params.id);
+  const amount = Number(request.body?.amount);
+  const method = String(request.body?.method || '');
+  const orderId = String(request.body?.orderId || '');
+  if (!Number.isSafeInteger(productId) || productId <= 0 || !Number.isSafeInteger(amount) || amount <= 0
+      || !paymentMethods.has(method) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(orderId)) {
+    return response.status(400).json({ error: '결제 정보를 확인해 주세요.' });
+  }
   let result;
   try {
-    result = await requestAuctionServer({ type: 'BUY_NOW', requestId: randomUUID(), auctionId: id, buyerId: user.id });
+    result = await requestAuctionServer({ type: 'PURCHASE', requestId: randomUUID(), productId, buyerId: user.id, amount, method, orderId });
   } catch {
-    return response.status(503).json({ error: '경매 서버에 연결할 수 없습니다.' });
+    return response.status(503).json({ error: '결제 결과를 확인하지 못했어요. 다시 눌러도 두 번 결제되지 않아요.' });
   }
-  if (result.type !== 'BUY_NOW_ACCEPTED') {
+  if (result.type !== 'PURCHASE_ACCEPTED') {
     const messages = {
-      'Auction closed': '이미 종료된 경매예요.',
+      'Product closed': '이미 판매가 끝난 상품이에요. 결제되지 않았어요.',
+      'Price changed': '상품 가격이 바뀌었어요. 결제되지 않았으니 새 가격을 확인해 주세요.',
       'Seller cannot buy': '내 상품은 구매할 수 없어요.',
       'Buy-now unavailable': '즉시구매가 없는 상품이에요.',
-      'Auction not found': '상품을 찾을 수 없어요.'
+      'Product not found': '상품을 찾을 수 없어요.',
+      'Invalid order': '결제 정보가 맞지 않아요. 결제창을 다시 열어 주세요.'
     };
     const known = messages[result.message];
-    return response.status(known ? 409 : 503).json({ error: known || '구매를 처리하지 못했어요. 다시 시도해 주세요.' });
+    return response.status(known ? 409 : 503).json({ error: known || '결제를 처리하지 못했어요. 다시 눌러도 두 번 결제되지 않아요.' });
   }
-  return response.status(201).json({ auctionId: result.auctionId, finalPrice: result.finalPrice, roomId: result.roomId });
+  return response.status(201).json({ productId: result.productId, amount: result.amount, roomId: result.roomId });
 });
 
 // Favorites (찜) are saved per account through the Java server, which can count everyone's.
