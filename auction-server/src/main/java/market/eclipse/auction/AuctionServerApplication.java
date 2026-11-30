@@ -137,6 +137,9 @@ public final class AuctionServerApplication {
                         case "PURCHASE" -> PAYMENTS.purchase(command.path("productId").asLong(),
                                 command.path("buyerId").asText(""), command.path("amount").asLong(),
                                 command.path("method").asText(""), command.path("orderId").asText(""), requestId);
+                        case "TRADE_PAY" -> PAYMENTS.payWon(command.path("productId").asLong(),
+                                command.path("buyerId").asText(""), command.path("amount").asLong(),
+                                command.path("method").asText(""), command.path("orderId").asText(""), requestId);
                         case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);
                         case "CHAT_OPEN" -> PERSISTENT_CHAT.open(command.path("productId").asLong(),
                                 command.path("userId").asText(""), requestId);

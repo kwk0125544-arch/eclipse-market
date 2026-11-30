@@ -114,9 +114,9 @@ final class JdbcAuctionCloser {
     private static void notifySale(long auctionId, UUID seller, UUID buyer, long price, long roomId) {
         String chat = "#/chat/server-room-" + roomId;
         JdbcNotifications.aboutProduct(buyer, "WON", auctionId, "{title}을(를) " + JdbcNotifications.won(price)
-                + "에 낙찰받았어요! 판매자와 거래 채팅방이 열렸어요.", chat);
+                + "에 낙찰받았어요! 거래 채팅방에서 결제해 주세요.", chat);
         JdbcNotifications.aboutProduct(seller, "SOLD", auctionId, "{title}이(가) " + JdbcNotifications.won(price)
-                + "에 낙찰됐어요. 구매자와 거래 채팅방이 열렸어요.", chat);
+                + "에 낙찰됐어요. 구매자가 결제하면 채팅방에 알려 드려요.", chat);
     }
 
     /** What a finished sale created: its private chat room and the events to publish after commit. */

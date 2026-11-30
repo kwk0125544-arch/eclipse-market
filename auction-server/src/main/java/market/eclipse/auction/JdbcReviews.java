@@ -92,7 +92,10 @@ final class JdbcReviews {
                             trade.put("completedAt", completed == null ? null : completed.toInstant().toString());
                             int rating = row.getInt(5);
                             if (!row.wasNull()) trade.put("review", Map.of("rating", rating, "content", row.getString(6)));
-                            trade.put("paidBy", row.getString(7)); // Payment method, or null if not paid here.
+                            String paidBy = row.getString(7);
+                            trade.put("paidBy", paidBy); // Payment method, or null if not paid here.
+                            trade.put("needsPayment", "AUCTION".equals(saleType) && paidBy == null
+                                    && ("MATCHED".equals(row.getString(1)) || "IN_PROGRESS".equals(row.getString(1))));
                         }
                     }
                 }
@@ -173,7 +176,7 @@ final class JdbcReviews {
         }
     }
 
-    /** 거래 완료 (구매 확정): only the buyer, only once. */
+    /** 거래 완료 (구매 확정): only the buyer, only once. An auction must be paid first; 판매 확정 may be paid in person. */
     Map<String, Object> complete(String userText, long productId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
@@ -190,6 +193,15 @@ final class JdbcReviews {
                         if ("COMPLETED".equals(row.getString(3))) { connection.rollback(); return reject(requestId, "Already completed"); }
                         if ("CANCELLED".equals(row.getString(3))) { connection.rollback(); return reject(requestId, "Trade cancelled"); }
                         seller = row.getObject(2, UUID.class);
+                    }
+                }
+                // Read after the lock, so a payment that just finished counts.
+                try (PreparedStatement unpaid = connection.prepareStatement(
+                        "select 1 from public.products p where p.id = ? and p.sale_type = 'AUCTION' "
+                        + "and not exists(select 1 from public.payments pay where pay.product_id = p.id)")) {
+                    unpaid.setLong(1, productId);
+                    try (ResultSet row = unpaid.executeQuery()) {
+                        if (row.next()) { connection.rollback(); return reject(requestId, "Not paid"); }
                     }
                 }
                 try (PreparedStatement done = connection.prepareStatement(

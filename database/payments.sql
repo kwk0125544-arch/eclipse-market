@@ -1,4 +1,4 @@
--- 바로구매·즉시구매 결제(모의 결제)와 채팅방 거래 알림. Run once in the Supabase SQL Editor (after reviews.sql).
+-- 바로구매·즉시구매·낙찰 결제(모의 결제)와 채팅방 거래 알림. Run once in the Supabase SQL Editor (after reviews.sql).
 -- No card or account numbers are stored: this is a mock payment for a class project and no money moves.
 
 -- One payment per product and per trade. order_id is made by the buyer's screen for one checkout,

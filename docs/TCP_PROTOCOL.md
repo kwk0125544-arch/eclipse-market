@@ -107,7 +107,7 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - 조회수가 오르면 `VIEW_COUNT`를 모든 서버로 보냅니다. 웹 서버 API: `POST /api/products/:productId/view` (본문 `{"visitorId":"..."}`).
 - `products.view_count` 칸과 `product_views` 표는 `database/view_count.sql`로 추가합니다. 브라우저는 `product_views`를 읽을 수 없습니다. 사용자가 Supabase로 직접 상품을 수정해도 조회수는 바뀌지 않게 막았습니다.
 
-## 바로구매·즉시구매 결제와 종료된 상품 조회
+## 바로구매·즉시구매·낙찰 결제와 종료된 상품 조회
 
 결제는 **모의 결제**입니다. 실제 돈은 나가지 않으며, 결제 수단만 고르고 카드번호나 계좌번호는 받지도 저장하지도 않습니다. `database/payments.sql`의 `payments`와 `messages.kind`를 씁니다.
 
@@ -115,8 +115,9 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - 일반 상품은 판매 확정·수정·내리기와 같은 상품 행을, 경매는 입찰·자동 마감과 같은 경매 행을 `FOR UPDATE`로 잠급니다. 여러 명이 동시에 결제해도 한 명만 성공하고 나머지는 결제되지 않습니다. 일반 상품은 문의방 만들기(`CHAT_OPEN`)와 같은 잠금도 먼저 잡으므로 같은 구매자의 방이 두 개 생기지 않습니다.
 - 결제 기록, 거래, 상품 `SOLD`, 채팅방, 채팅방 알림을 한 트랜잭션으로 저장합니다. 하나라도 실패하면 모두 취소됩니다. 일반 상품은 기존 문의방이 있으면 그 방을 쓰고, 경매는 전용 거래 채팅방을 만듭니다.
 - 응답을 받지 못해 같은 `orderId`로 다시 보내면 새로 결제하지 않고 처음 결과를 돌려줍니다. 다른 사람이나 다른 상품이 쓴 `orderId`는 거절합니다.
+- `TRADE_PAY`(낙찰 결제): 필드는 `PURCHASE`와 같고, `amount`는 낙찰가입니다. 입찰로 낙찰받은 경매는 마감 때 이미 `SOLD`가 되고 거래가 만들어지므로, 낙찰자가 거래 채팅방에서 나중에 결제합니다. Java 서버가 거래 행을 `FOR UPDATE`로 잠그고 낙찰자 본인인지, 아직 결제하지 않았는지, 금액이 낙찰가와 같은지 확인한 뒤 결제 기록과 채팅방 알림을 한 트랜잭션으로 저장합니다. 같은 `orderId`로 다시 보내면 처음 결과를 돌려줍니다. 성공 응답은 `PURCHASE_ACCEPTED`이고, 실패 응답 `PURCHASE_REJECTED`에는 `No trade`, `Not the buyer`, `Already paid`, `Trade closed`, `Not an auction`, `Price changed`가 있습니다. 웹 서버 API: `POST /api/trades/:id/pay`(`:id`는 상품 번호).
 - 성공 응답 `PURCHASE_ACCEPTED`: `productId`, `amount`, `roomId`. 실패 응답 `PURCHASE_REJECTED`: `Product closed`, `Price changed`(결제하는 사이 가격이 바뀜), `Seller cannot buy`, `Buy-now unavailable`, `Product not found`, `Invalid order`, `Invalid method`.
-- 채팅방 알림은 `kind`가 `SYSTEM`인 메시지입니다. 사용자가 보내는 메시지는 항상 `TEXT`라서 가짜 결제 알림을 만들 수 없습니다. 커밋 후 판매자와 구매자에게만 `CHAT_MESSAGE`와 `TRADE_UPDATED`를 보내고, 일반 상품은 모든 화면에 `PRODUCT_UPDATED`를, 경매는 `AUCTION_CLOSED`와 `PRIVATE_CHAT_CREATED`를 보냅니다. 알림함에는 판매자에게 `SALE_PAID`, 구매자에게 `PAID`를 저장합니다.
+- 채팅방 알림은 `kind`가 `SYSTEM`인 메시지입니다. 사용자가 보내는 메시지는 항상 `TEXT`라서 가짜 결제 알림을 만들 수 없습니다. 커밋 후 판매자와 구매자에게만 `CHAT_MESSAGE`와 `TRADE_UPDATED`를 보냅니다. `PURCHASE`는 상품도 팔리므로, 일반 상품은 모든 화면에 `PRODUCT_UPDATED`를, 경매는 `AUCTION_CLOSED`와 `PRIVATE_CHAT_CREATED`를 보냅니다. 알림함에는 판매자에게 `SALE_PAID`, 구매자에게 `PAID`를 저장합니다.
 - `CLOSED_PRODUCTS`: `requestId`, `userId`. 이 사용자가 판매했거나 낙찰받았거나 입찰한 종료 경매를 최근 순으로 최대 50개 돌려줍니다. 웹 서버의 `GET /api/me/products`가 내 상점 화면에 사용합니다.
 
 
@@ -157,8 +158,8 @@ Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 
 `database/reviews.sql`의 `reviews`(거래당 후기 1개), `notifications`(알림함), `transactions.completed_at`을 씁니다.
 
 - 거래는 경매 낙찰이나 결제(`PURCHASE`) 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어질 수도 있습니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
-- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
-- `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 웹 서버 API: `POST /api/trades/:productId/complete`.
+- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`, 낙찰자의 결제가 필요한지 나타내는 `needsPayment`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
+- `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 경매 상품은 결제한 뒤에만 누를 수 있고(`Not paid`), 판매 확정한 일반 상품은 만나서 돈을 낼 수도 있으므로 결제하지 않아도 됩니다. 웹 서버 API: `POST /api/trades/:productId/complete`.
 - `REVIEW_WRITE`: `requestId`, `userId`, `productId`, `rating`(1~5), `content`(500자 이하). 거래 완료 후 구매자만, 거래당 한 번(`transaction_id` 유일). 웹 서버 API: `POST /api/trades/:productId/review`.
 - `SELLER_RATINGS`(`sellerIds`)는 판매자별 평균 별점과 후기 수를, `SELLER_REVIEWS`(`sellerId`)는 최근 후기 5개(구매자 닉네임은 가림)를 돌려줍니다. 웹 서버는 상품 목록에 `seller_rating`을 붙이고, `GET /api/sellers/:id/reviews`로 후기를 보여 줍니다.
 - 거래 상태가 바뀌면 두 사람에게 `TRADE_UPDATED`(`productId`, `memberIds`)를 보냅니다.
