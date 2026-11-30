@@ -236,7 +236,8 @@ final class JdbcPayments {
         Map<String, Object> message = event("CHAT_MESSAGE", productId);
         message.put("message", JdbcChat.systemMessage(connection, roomId, buyer,
                 "💳 " + JdbcNotifications.won(price) + " " + notice + "! (" + METHODS.get(method) + ")\n"
-                + "판매자는 상품을 보내 주시고, 구매자는 상품을 받은 뒤 '거래 완료'를 눌러 주세요."));
+                + "구매자는 위쪽에서 배송지를 입력하고, 상품을 받은 뒤 '거래 완료'를 눌러 주세요.\n"
+                + "판매자는 배송지를 확인하고 상품을 보내 주세요."));
         message.put("memberIds", members);
         Map<String, Object> trade = event("TRADE_UPDATED", productId);
         trade.put("memberIds", members);
@@ -252,7 +253,7 @@ final class JdbcPayments {
         JdbcNotifications.aboutProduct(seller, "SALE_PAID", productId, "{title} 상품의 "
                 + JdbcNotifications.won(price) + " " + sellerNotice + " 채팅방을 확인해 주세요.", chat);
         JdbcNotifications.aboutProduct(buyer, "PAID", productId, "{title} 상품의 "
-                + JdbcNotifications.won(price) + " 결제를 완료했어요. 물건을 받으면 채팅방에서 거래 완료를 눌러 주세요.", chat);
+                + JdbcNotifications.won(price) + " 결제를 완료했어요. 채팅방에서 배송지를 입력해 주세요.", chat);
         return accepted(requestId, productId, price, roomId);
     }
 

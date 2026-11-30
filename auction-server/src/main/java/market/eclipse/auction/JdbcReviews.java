@@ -74,8 +74,9 @@ final class JdbcReviews {
                 }
             }
             Map<String, Object> trade = null;
+            long shippingFor = 0;
             try (PreparedStatement query = connection.prepareStatement(
-                    "select t.status, t.buyer_id, t.final_price, t.completed_at, rv.rating, rv.content, pay.method "
+                    "select t.status, t.buyer_id, t.final_price, t.completed_at, rv.rating, rv.content, pay.method, t.id "
                     + "from public.transactions t left join public.reviews rv on rv.transaction_id = t.id "
                     + "left join public.payments pay on pay.transaction_id = t.id where t.product_id = ?")) {
                 query.setLong(1, productId);
@@ -94,11 +95,17 @@ final class JdbcReviews {
                             if (!row.wasNull()) trade.put("review", Map.of("rating", rating, "content", row.getString(6)));
                             String paidBy = row.getString(7);
                             trade.put("paidBy", paidBy); // Payment method, or null if not paid here.
-                            trade.put("needsPayment", "AUCTION".equals(saleType) && paidBy == null
-                                    && ("MATCHED".equals(row.getString(1)) || "IN_PROGRESS".equals(row.getString(1))));
+                            boolean active = "MATCHED".equals(row.getString(1)) || "IN_PROGRESS".equals(row.getString(1));
+                            trade.put("needsPayment", "AUCTION".equals(saleType) && paidBy == null && active);
+                            trade.put("canShip", paidBy != null && active);
+                            if (paidBy != null && active) shippingFor = row.getLong(8);
                         }
                     }
                 }
+            }
+            if (shippingFor != 0) { // Only this trade's buyer and seller get here, and only until 거래 완료.
+                JdbcShipping.Address address = JdbcShipping.find(connection, shippingFor);
+                trade.put("shipping", address == null ? null : address.toMap());
             }
             Map<String, Object> result = reply("TRADE_INFO", requestId);
             result.put("productId", productId);

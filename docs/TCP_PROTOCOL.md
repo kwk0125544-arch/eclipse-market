@@ -121,6 +121,16 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - `CLOSED_PRODUCTS`: `requestId`, `userId`. 이 사용자가 판매했거나 낙찰받았거나 입찰한 종료 경매를 최근 순으로 최대 50개 돌려줍니다. 웹 서버의 `GET /api/me/products`가 내 상점 화면에 사용합니다.
 
 
+## 배송지
+
+결제한 거래(바로구매, 즉시구매, 낙찰 결제)의 구매자는 결제 직후 또는 나중에 채팅방에서 배송지를 입력하고, 거래 완료 전까지 수정할 수 있습니다. 사이트에서 결제하지 않는 판매 확정 거래에는 쓰지 않습니다. `database/shipping.sql`의 `shipping_addresses`(거래당 1개)를 씁니다.
+
+- `SHIPPING_SAVE`: `requestId`, `userId`, `productId`, `recipient`(40자 이하), `phone`(0으로 시작하는 숫자 9~12자리, 공백과 `-`는 빼고 저장), `postcode`(숫자 5자리), `address`(200자 이하), `detail`, `request`(선택, 각각 100자 이하). 응답 `SHIPPING_SAVED`. 웹 서버 API: `PUT /api/trades/:productId/shipping`.
+- Java 서버가 거래 행을 `FOR UPDATE`로 잠그고 구매자 본인인지, 결제했는지, 거래가 진행 중인지 확인합니다. 결제와 거래 완료도 같은 행을 잠그므로 거래 완료 후에는 배송지를 바꿀 수 없습니다. 같은 내용을 다시 저장하면 알림을 또 보내지 않습니다.
+- 거절 `SHIPPING_REJECTED`: `Invalid address`, `Address before payment`, `Not the buyer`, `Trade closed`, `No trade`.
+- **개인정보 보호:** 배송지는 `TRADE_INFO`로만, 그 거래의 구매자와 판매자에게만, 거래 완료 전까지만 돌려줍니다(웹 응답은 `Cache-Control: no-store`). 채팅방 알림(`SYSTEM`), 알림함(`SHIPPING`, 판매자에게만), 이벤트에는 입력하거나 변경했다는 사실만 있고 주소는 없습니다. 브라우저 저장소와 서버 로그에도 남기지 않습니다. 거래가 완료되면 화면에서만 숨기며, DB에는 남아 있습니다. 브라우저는 이 표를 직접 읽을 수 없습니다(RLS, 권한 없음).
+
+
 ## 포인트와 상품 홍보권
 
 `database/points.sql`의 `point_accounts`(잔액), `point_ledger`(포인트 내역), `user_items`(가진 이용권, 두더지 이모티콘 해금)를 Java 서버만 읽고 씁니다. 포인트는 두더지 이벤트를 두 번째 클리어할 때부터 받고, 이용권을 사는 데 씁니다.
@@ -158,9 +168,9 @@ Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 
 `database/reviews.sql`의 `reviews`(거래당 후기 1개), `notifications`(알림함), `transactions.completed_at`을 씁니다.
 
 - 거래는 경매 낙찰이나 결제(`PURCHASE`) 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어질 수도 있습니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
-- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`, 낙찰자의 결제가 필요한지 나타내는 `needsPayment`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
+- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`, 낙찰자의 결제가 필요한지 나타내는 `needsPayment`, 배송지를 입력할 수 있는 거래인지 나타내는 `canShip`, 저장된 배송지 `shipping`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
 - `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 경매 상품은 결제한 뒤에만 누를 수 있고(`Not paid`), 판매 확정한 일반 상품은 만나서 돈을 낼 수도 있으므로 결제하지 않아도 됩니다. 웹 서버 API: `POST /api/trades/:productId/complete`.
 - `REVIEW_WRITE`: `requestId`, `userId`, `productId`, `rating`(1~5), `content`(500자 이하). 거래 완료 후 구매자만, 거래당 한 번(`transaction_id` 유일). 웹 서버 API: `POST /api/trades/:productId/review`.
 - `SELLER_RATINGS`(`sellerIds`)는 판매자별 평균 별점과 후기 수를, `SELLER_REVIEWS`(`sellerId`)는 최근 후기 5개(구매자 닉네임은 가림)를 돌려줍니다. 웹 서버는 상품 목록에 `seller_rating`을 붙이고, `GET /api/sellers/:id/reviews`로 후기를 보여 줍니다.
 - 거래 상태가 바뀌면 두 사람에게 `TRADE_UPDATED`(`productId`, `memberIds`)를 보냅니다.
-- 알림: 입찰 밀림(`OUTBID`), 찜한 경매 마감 1분 전(`ENDING`), 낙찰(`WON`, `SOLD`), 결제(`PAID`, `SALE_PAID`), 유찰(`EXPIRED`), 판매 확정(`SOLD_TO_YOU`), 거래 완료(`TRADE_DONE`), 후기(`REVIEW`)를 `notifications`에 저장하고 `NOTIFICATION`(`notification`, `memberIds`)으로 받는 사람에게만 보냅니다. 저장은 알림 전용 스레드가 따로 해서, 입찰이나 마감 처리가 연결을 붙잡은 채 기다리지 않습니다. `NOTIFICATIONS`(최근 30개와 안 읽은 수), `NOTIFICATIONS_READ`(모두 읽음). 웹 서버 API: `GET /api/notifications`, `POST /api/notifications/read`.
+- 알림: 입찰 밀림(`OUTBID`), 찜한 경매 마감 1분 전(`ENDING`), 낙찰(`WON`, `SOLD`), 결제(`PAID`, `SALE_PAID`), 배송지 입력·변경(`SHIPPING`), 유찰(`EXPIRED`), 판매 확정(`SOLD_TO_YOU`), 거래 완료(`TRADE_DONE`), 후기(`REVIEW`)를 `notifications`에 저장하고 `NOTIFICATION`(`notification`, `memberIds`)으로 받는 사람에게만 보냅니다. 저장은 알림 전용 스레드가 따로 해서, 입찰이나 마감 처리가 연결을 붙잡은 채 기다리지 않습니다. `NOTIFICATIONS`(최근 30개와 안 읽은 수), `NOTIFICATIONS_READ`(모두 읽음). 웹 서버 API: `GET /api/notifications`, `POST /api/notifications/read`.

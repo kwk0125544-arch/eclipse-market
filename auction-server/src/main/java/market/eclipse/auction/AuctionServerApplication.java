@@ -24,6 +24,7 @@ public final class AuctionServerApplication {
     private static final JdbcMole MOLE = new JdbcMole(AuctionServerApplication::publish);
     private static final JdbcProducts PRODUCTS = new JdbcProducts(AuctionServerApplication::publish);
     private static final JdbcReviews REVIEWS = new JdbcReviews(AuctionServerApplication::publish);
+    private static final JdbcShipping SHIPPING = new JdbcShipping(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
@@ -140,6 +141,11 @@ public final class AuctionServerApplication {
                         case "TRADE_PAY" -> PAYMENTS.payWon(command.path("productId").asLong(),
                                 command.path("buyerId").asText(""), command.path("amount").asLong(),
                                 command.path("method").asText(""), command.path("orderId").asText(""), requestId);
+                        case "SHIPPING_SAVE" -> SHIPPING.save(command.path("userId").asText(""),
+                                command.path("productId").asLong(), new JdbcShipping.Address(
+                                        command.path("recipient").asText(""), command.path("phone").asText(""),
+                                        command.path("postcode").asText(""), command.path("address").asText(""),
+                                        command.path("detail").asText(""), command.path("request").asText("")), requestId);
                         case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);
                         case "CHAT_OPEN" -> PERSISTENT_CHAT.open(command.path("productId").asLong(),
                                 command.path("userId").asText(""), requestId);
