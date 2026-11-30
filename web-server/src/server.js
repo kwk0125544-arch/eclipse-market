@@ -464,6 +464,9 @@ app.delete('/api/products/:id', async (request, response) => {
 const tradeMessages = {
   'Not the buyer': '구매자만 할 수 있어요.',
   'Already completed': '이미 거래 완료된 거래예요.',
+  'Address before payment': '결제한 뒤에 배송지를 입력할 수 있어요.',
+  'Invalid address': '받는 분, 연락처, 우편번호, 주소를 다시 확인해 주세요.',
+  'Trade closed': '이미 끝난 거래라 배송지를 바꿀 수 없어요.',
   'Not paid': '낙찰 상품은 결제한 뒤에 거래 완료를 누를 수 있어요.',
   'Not completed': '거래 완료를 누른 뒤에 후기를 쓸 수 있어요.',
   'Already reviewed': '이미 후기를 남겼어요.',
@@ -492,6 +495,7 @@ app.get('/api/chat/rooms/:id/trade', async (request, response) => {
   if (!user) return;
   const roomId = Number(request.params.id);
   if (!Number.isSafeInteger(roomId) || roomId <= 0) return response.sendStatus(400);
+  response.set('Cache-Control', 'no-store'); // It can hold the buyer's address.
   return tradeCommand(response, { type: 'TRADE_INFO', userId: user.id, roomId }, 'TRADE_INFO',
     ({ productId, roomType, isSeller, canSell, trade }) => ({ productId, roomType, isSeller, canSell, trade }));
 });
@@ -508,6 +512,20 @@ app.post('/api/trades/:productId/complete', async (request, response) => {
   const productId = Number(request.params.productId);
   if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
   return tradeCommand(response, { type: 'TRADE_COMPLETE', userId: user.id, productId }, 'TRADE_COMPLETED');
+});
+// 배송지: the Java server lets only the buyer of a paid, unfinished trade save it. Never log this body.
+app.put('/api/trades/:productId/shipping', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const productId = Number(request.params.productId);
+  if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
+  const address = {};
+  for (const field of ['recipient', 'phone', 'postcode', 'address', 'detail', 'request']) {
+    const value = request.body?.[field] ?? '';
+    if (typeof value !== 'string' || value.length > 300) return response.status(400).json({ error: tradeMessages['Invalid address'] });
+    address[field] = value;
+  }
+  return tradeCommand(response, { ...address, type: 'SHIPPING_SAVE', userId: user.id, productId }, 'SHIPPING_SAVED');
 });
 app.post('/api/trades/:productId/review', async (request, response) => {
   const user = await signedInUser(request, response);

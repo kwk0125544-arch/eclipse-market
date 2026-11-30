@@ -214,6 +214,10 @@ function setAccount(user) {
     state.chats = [];
     tradeInfo.clear(); // The same room looks different to its seller and its buyer.
     loadingTrade.clear();
+    if (dialog.querySelector('#shipping-form, #shipping-view')) { // The last account's address must not stay on screen.
+      dialog.close();
+      document.querySelector('#modal-content').innerHTML = '';
+    }
     save();
     if (['chat', 'likes'].includes(route()[0])) render();
   }
@@ -274,6 +278,8 @@ async function loadTradeInfo(room, again = false) {
     tradeInfo.set(room.databaseId, info);
     const bar = document.querySelector('#trade-bar');
     if (bar && document.querySelector('#chat-form')?.dataset.id === room.id) bar.innerHTML = tradeBar(room);
+    // A seller looking at the address sees a change at once, so nothing goes to the old one.
+    if (dialog.open && dialog.querySelector('#shipping-view')?.dataset.room === room.id) showShipping(room.id);
   } catch { /* The bar stays empty; opening the room again retries. */ }
   finally { if (loadingTrade.get(room.databaseId) === request) loadingTrade.delete(room.databaseId); }
 }
@@ -290,6 +296,13 @@ function tradeBar(room) {
     ? `<p>낙찰을 축하해요! 결제하면 판매자에게 바로 알려 드려요.</p><button class="btn primary" data-action="pay-trade" data-id="${room.id}">${money(trade.price)}원 결제하기</button>`
     : `<p>낙찰됐어요! 구매자의 <b>${money(trade.price)}원</b> 결제를 기다리고 있어요. 결제가 끝난 뒤에 상품을 보내 주세요.</p>`;
   const paid = trade.paidBy ? `<b class="paid-mark">결제 완료 ${money(trade.price)}원</b> ` : '';
+  if (trade.canShip) {
+    const shipButton = label => `<button class="btn ${trade.shipping ? '' : 'primary'}" data-action="shipping" data-id="${room.id}">${label}</button>`;
+    if (trade.isBuyer) return `<p>${paid}${trade.shipping ? '물건을 받은 뒤 거래 완료를 눌러 주세요.' : '상품을 받을 배송지를 입력해 주세요.'}</p><div class="trade-buttons">${shipButton(trade.shipping ? '배송지 수정' : '배송지 입력')}<button class="btn ${trade.shipping ? 'primary' : ''}" data-action="complete-trade" data-product="${product}" data-room="${room.databaseId}">거래 완료</button></div>`;
+    return trade.shipping
+      ? `<p>${paid}배송지를 확인하고 상품을 보내 주세요.</p><button class="btn primary" data-action="shipping" data-id="${room.id}">배송지 보기</button>`
+      : `<p>${paid}구매자가 배송지를 입력하면 여기에서 볼 수 있어요.</p>`;
+  }
   if (trade.status !== 'COMPLETED') return trade.isBuyer
     ? `<p>${paid}물건을 받으셨나요? 받은 뒤에 눌러 주세요.</p><button class="btn primary" data-action="complete-trade" data-product="${product}" data-room="${room.databaseId}">거래 완료</button>`
     : `<p>${paid || '거래가 확정됐어요. '}구매자가 물건을 받고 <b>거래 완료</b>를 누르면 끝나요.</p>`;
@@ -312,6 +325,60 @@ function reloadTrade(roomId) {
   tradeInfo.delete(roomId);
   const room = state.chats.find(chat => chat.databaseId === roomId);
   if (room) void loadTradeInfo(room, true);
+}
+// 배송지 (personal data): kept only in memory, never in browser storage. The buyer edits it, the seller reads it.
+const phoneText = digits => /^01\d{8,9}$/.test(digits) ? digits.replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1-$2-$3') : digits;
+function showShipping(roomId, paidProductId = null) {
+  const room = state.chats.find(chat => chat.id === roomId);
+  const info = room && tradeInfo.get(room.databaseId);
+  const saved = info?.trade?.shipping;
+  if (!signedInUser) return;
+  if (info && !info.trade?.canShip) { if (dialog.querySelector('#shipping-view')) dialog.close(); return; }
+  if (info && !info.trade.isBuyer) {
+    if (!saved) return;
+    openModal(`${modalHeading('배송지')}<div id="shipping-view" data-room="${escapeHtml(roomId)}"><dl class="shipping-info"><dt>받는 분</dt><dd>${escapeHtml(saved.recipient)}</dd><dt>연락처</dt><dd>${escapeHtml(phoneText(saved.phone))}</dd><dt>주소</dt><dd>(${escapeHtml(saved.postcode)}) ${escapeHtml(saved.address)}${saved.detail ? `<br>${escapeHtml(saved.detail)}` : ''}</dd>${saved.request ? `<dt>요청사항</dt><dd>${escapeHtml(saved.request)}</dd>` : ''}</dl></div><p class="note">상품을 보낼 때만 사용해 주세요. 거래가 완료되면 배송지는 더 이상 보이지 않아요.</p>`);
+    return;
+  }
+  const productId = info?.productId || paidProductId; // Right after paying, the trade may still be loading.
+  if (!productId) { toast('거래 정보를 불러오는 중이에요. 잠시 후 다시 눌러 주세요.'); return; }
+  const input = (label, name, extra, value) => `<label class="field">${label}<input name="${name}" value="${escapeHtml(value || '')}" ${extra}></label>`;
+  openModal(`${modalHeading(saved ? '배송지 수정' : '배송지 입력')}${saved ? '' : '<p>결제가 완료됐어요! 상품을 받을 곳을 알려 주세요.</p>'}<form id="shipping-form" class="shipping-form" data-product="${productId}" data-room="${escapeHtml(roomId)}">
+    <div class="form-grid">${input('받는 분', 'recipient', 'required maxlength="40" autocomplete="name" placeholder="예) 홍길동"', saved?.recipient)}${input('연락처', 'phone', 'required type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="예) 010-1234-5678"', phoneText(saved?.phone || ''))}</div>
+    ${input('우편번호', 'postcode', 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" title="숫자 5자리" autocomplete="postal-code" placeholder="숫자 5자리"', saved?.postcode)}
+    ${input('주소', 'address', 'required maxlength="200" autocomplete="address-line1" placeholder="도로명 주소 또는 지번 주소"', saved?.address)}
+    ${input('상세주소 (선택)', 'detail', 'maxlength="100" autocomplete="address-line2" placeholder="동·호수 등"', saved?.detail)}
+    ${input('배송 요청사항 (선택)', 'request', 'maxlength="100" autocomplete="off" placeholder="예) 문 앞에 놓아 주세요"', saved?.request)}
+    <p class="note">배송지는 이 거래의 판매자와 나만 볼 수 있고, 채팅에는 주소가 표시되지 않아요. 거래 완료 전까지 수정할 수 있어요.</p>
+    <p class="checkout-error" role="alert"></p>
+    <div class="action-row"><button class="btn" type="button" data-action="close">${saved ? '취소' : '나중에 입력'}</button><button class="btn primary" type="submit">배송지 저장</button></div></form>`);
+}
+async function saveShipping(form) {
+  const button = form.querySelector('[type="submit"]');
+  const error = form.querySelector('[role="alert"]');
+  const address = Object.fromEntries(new FormData(form));
+  if (button.disabled) return;
+  if (!/^0\d{8,11}$/.test(address.phone.replace(/[\s-]/g, ''))) {
+    error.textContent = '연락처를 다시 확인해 주세요. 예) 010-1234-5678';
+    form.elements.phone.focus();
+    return;
+  }
+  button.disabled = true;
+  error.textContent = '';
+  try {
+    const response = await fetch(`/api/trades/${form.dataset.product}/shipping`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(address)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) { // The form stays open, so nothing has to be typed again.
+      error.textContent = response.status === 401 ? '로그인이 만료됐어요. 다시 로그인한 뒤 입력해 주세요.' : result.error || '배송지를 저장하지 못했어요. 다시 시도해 주세요.';
+      return;
+    }
+    if (form.isConnected) dialog.close();
+    toast('배송지를 저장했어요. 판매자에게도 알렸어요.');
+    const room = state.chats.find(chat => chat.id === form.dataset.room);
+    if (room) reloadTrade(room.databaseId);
+  } catch { error.textContent = '서버에 연결할 수 없어요. 다시 시도해 주세요.'; }
+  finally { if (button.isConnected) button.disabled = false; }
 }
 let reviewRating = 5;
 function showReviewForm(productId, roomId) {
@@ -336,7 +403,7 @@ async function loadSellerReviews(product) {
 }
 // 알림함: saved notifications (outbid, ending, won, sold, trade done, review).
 let alerts = { items: [], unread: 0 };
-const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳' };
+const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳', SHIPPING: '📦' };
 function showAlertBadge() {
   const link = document.querySelector('#alert-link'), count = document.querySelector('#alert-count');
   link.hidden = !signedInUser;
@@ -353,14 +420,27 @@ async function loadAlerts() {
     if (route()[0] === 'notifications') render();
   } catch { /* Kept as it was. */ }
 }
+// New notifications stay pink while the list is first open. One that was clicked, or the whole
+// list after leaving the page, turns grey (the server already saved them as read).
+let alertsShown = false;
+function greyAlert(link) {
+  const item = alerts.items.find(alert => String(alert.id) === link.dataset.alert);
+  if (item) item.read = true;
+  link.parentElement.className = 'read';
+}
+function greyShownAlerts() {
+  if (alertsShown) for (const item of alerts.items) item.read = true;
+  alertsShown = false;
+}
 function renderAlerts() {
   if (!signedInUser) {
     app.innerHTML = `<div class="page-title"><h1>알림</h1><p>알림을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
     return;
   }
   app.innerHTML = `<div class="page-title"><h1>알림</h1><p>입찰, 낙찰, 거래, 후기 소식을 모아 보여 줘요.</p></div>${alerts.items.length
-    ? `<ul class="alert-list">${alerts.items.map(item => `<li class="${item.read ? '' : 'unread'}"><a href="${escapeHtml(item.link || '#/')}"><span class="alert-icon">${alertIcons[item.kind] || '🔔'}</span><span><p>${escapeHtml(item.message)}</p><time>${new Date(item.at).toLocaleDateString('ko-KR')} ${timeLabel(item.at)}</time></span></a></li>`).join('')}</ul>`
+    ? `<ul class="alert-list">${alerts.items.map(item => `<li class="${item.read ? 'read' : 'unread'}"><a href="${escapeHtml(item.link || '#/')}" data-alert="${item.id}"><span class="alert-icon">${alertIcons[item.kind] || '🔔'}</span><span><p>${escapeHtml(item.message)}</p><time>${new Date(item.at).toLocaleDateString('ko-KR')} ${timeLabel(item.at)}</time></span></a></li>`).join('')}</ul>`
     : emptyState('아직 알림이 없어요', '입찰가가 밀리거나 낙찰되면 여기에서 알려 드려요.')}`;
+  alertsShown = true;
   if (alerts.unread) {
     alerts.unread = 0; showAlertBadge();
     void fetch('/api/notifications/read', { method: 'POST' }).catch(() => {});
@@ -1049,7 +1129,7 @@ function connectLiveBids() {
         alerts.items.unshift(event.notification); alerts.items = alerts.items.slice(0, 30);
         alerts.unread += 1; showAlertBadge();
         // These have no other toast of their own (outbid, ending, won and sold already show one).
-        if (['SOLD_TO_YOU', 'TRADE_DONE', 'REVIEW', 'EXPIRED', 'SALE_PAID'].includes(event.notification.kind)) toast(event.notification.message);
+        if (['SOLD_TO_YOU', 'TRADE_DONE', 'REVIEW', 'EXPIRED', 'SALE_PAID', 'SHIPPING'].includes(event.notification.kind)) toast(event.notification.message);
         if (route()[0] === 'notifications') render();
       }
       if (event.type === 'TRADE_UPDATED') {
@@ -1111,7 +1191,7 @@ function openCheckout({ url, amount, title, image, seller, label, room = null })
     <div class="checkout-product"><img src="${escapeHtml(image)}" alt=""><div><p>${escapeHtml(title)}</p><small>판매자 ${escapeHtml(seller)} · ${label}</small></div></div>
     <fieldset class="pay-methods"><legend>결제 수단</legend>${[['CARD','💳','카드'],['TRANSFER','🏦','계좌이체'],['EASY_PAY','📱','간편결제']].map(([value,emoji,label],index) => `<label><input type="radio" name="method" value="${value}" ${index ? '' : 'checked'}><span>${emoji}<b>${label}</b></span></label>`).join('')}</fieldset>
     <div class="checkout-total"><span>총 결제 금액</span><strong>${money(amount)}<small>원</small></strong></div>
-    <p class="note">모의 결제예요. 실제 돈은 나가지 않고, 카드번호나 계좌번호도 입력하지 않아요. 배송비는 판매자와 협의해 주세요.</p>
+    <p class="note">모의 결제예요. 실제 돈은 나가지 않고, 카드번호나 계좌번호도 입력하지 않아요. 배송지는 결제한 뒤에 입력하고, 배송비는 판매자와 협의해 주세요.</p>
     <p class="checkout-error" role="alert"></p>
     <button class="btn primary checkout-pay" type="submit">${money(amount)}원 결제하기</button></form>`);
 }
@@ -1146,7 +1226,14 @@ async function payCheckout(form) {
     if (form.isConnected) dialog.close();
     toast('결제가 완료됐어요! 판매자에게도 채팅으로 알렸어요.');
     await Promise.all([loadRemoteProducts().catch(() => {}), loadRemoteChats(), loadMyActivity(order.userId)]);
-    navigate(`#/chat/server-room-${result.roomId}`);
+    if (signedInUser?.id !== order.userId) return;
+    const roomId = `server-room-${result.roomId}`;
+    const openShipping = () => { if (route()[1] === roomId) showShipping(roomId, result.productId); };
+    if (location.hash === `#/chat/${roomId}`) openShipping();
+    else { // Changing the page closes any dialog, so the address form opens after that.
+      window.addEventListener('hashchange', openShipping, { once: true });
+      navigate(`#/chat/${roomId}`);
+    }
   } catch {
     error.textContent = '결제 결과를 확인하지 못했어요. 다시 눌러도 두 번 결제되지 않아요.';
   } finally {
@@ -1191,6 +1278,10 @@ async function goChat(id) {
     await loadRemoteChats();
   } catch { toast('채팅 서버에 연결할 수 없어요.'); }
 }
+for (const type of ['click', 'auxclick']) document.addEventListener(type, event => { // Also a middle click (new tab).
+  const link = event.target.closest('[data-alert]');
+  if (link && event.button !== 2) greyAlert(link);
+});
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-action]');
   if(!button) return;
@@ -1260,8 +1351,9 @@ document.addEventListener('click',event=>{
   }
   if(action==='buy') showCheckout(id);
   if(action==='pay-trade') showTradeCheckout(id);
+  if(action==='shipping') showShipping(id);
   if(action==='chat') goChat(id);
-  if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 바로구매로 결제하거나 판매자와 채팅해 보세요.</li><li>경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.</li><li>입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.</li><li>결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.</li></ol><p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
+  if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 바로구매로 결제하거나 판매자와 채팅해 보세요.</li><li>경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.</li><li>입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.</li><li>결제한 뒤에는 배송지를 입력해 주세요. 판매자와 나만 볼 수 있어요.</li><li>결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.</li></ol><p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
 });
 document.querySelector('#search-form').addEventListener('submit',event=>{
   event.preventDefault();searchQuery=document.querySelector('#search').value.trim();selectedCategory='전체';shownCount=10;listType='all';navigate('#/search');
@@ -1304,6 +1396,11 @@ document.addEventListener('submit',event=>{
     void payCheckout(event.target);
     return;
   }
+  if (event.target.id === 'shipping-form') {
+    event.preventDefault();
+    void saveShipping(event.target);
+    return;
+  }
   if(event.target.id==='bid-form') {event.preventDefault();placeBid(event.target.dataset.id,Number(document.querySelector('#bid-amount').value));}
   if(event.target.id==='chat-form') {
     event.preventDefault();const input=event.target.elements.message;const text=input.value.trim();if(!text)return;
@@ -1320,6 +1417,7 @@ document.addEventListener('submit',event=>{
 dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close();});
 window.addEventListener('hashchange',()=>{
   const page=route()[0];
+  if (page !== 'notifications') greyShownAlerts();
   if(page!=='search') {searchQuery='';document.querySelector('#search').value='';}
   if(['','market','auction'].includes(page)) {selectedCategory='전체';shownCount=10;}
   pendingView = page === 'product' ? route()[1] : null;

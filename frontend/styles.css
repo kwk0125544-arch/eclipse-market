@@ -88,6 +88,7 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .alert-list{list-style:none;margin:0 0 60px;padding:0;border-top:1px solid var(--line)}
 .alert-list a{display:flex;gap:14px;padding:16px 6px;border-bottom:1px solid #f2f2f2;align-items:flex-start}
 .alert-list li.unread a{background:#fff7f7}
+.alert-list li.read a{background:#f5f5f6}.alert-list li.read p{color:#85858c}.alert-list li.read .alert-icon{filter:grayscale(1);opacity:.6}
 .alert-icon{font-size:22px;line-height:1}.alert-list p{font-size:13px;line-height:1.6}.alert-list time{font-size:11px;color:#999}
 /* 결제창과 채팅방 거래 알림 */
 .checkout-product{display:flex;gap:14px;align-items:center;padding:14px;border:1px solid var(--line);border-radius:10px}
@@ -104,3 +105,9 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .checkout-pay{width:100%;margin-top:18px}
 .system-message{white-space:pre-line}
 .paid-mark{color:var(--red);margin-right:4px}
+/* 배송지 */
+.trade-buttons{display:flex;gap:8px;flex-shrink:0}
+.shipping-form{margin-top:20px}.shipping-form .field{margin-bottom:14px}.shipping-form .field input{width:100%}
+.shipping-info{display:grid;grid-template-columns:70px 1fr;gap:14px;margin:20px 0 0;font-size:13px}
+.shipping-info dt{color:#93939a}.shipping-info dd{margin:0;color:var(--ink);line-height:1.6;overflow-wrap:anywhere}
+@media(max-width:760px){.trade-bar:has(.trade-buttons){flex-wrap:wrap}.trade-bar:has(.trade-buttons) p,.trade-buttons{width:100%}.trade-buttons .btn{flex:1}}
