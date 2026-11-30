@@ -16,7 +16,8 @@ public final class AuctionServerApplication {
     private static final EventBus BUS = new EventBus(AuctionServerApplication::deliverLocally);
     private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding(AuctionServerApplication::publish);
     private static final JdbcChat PERSISTENT_CHAT = new JdbcChat(AuctionServerApplication::publish);
-    private static final JdbcTrades TRADES = new JdbcTrades(AuctionServerApplication::publish);
+    private static final JdbcTrades TRADES = new JdbcTrades();
+    private static final JdbcPayments PAYMENTS = new JdbcPayments(AuctionServerApplication::publish);
     private static final JdbcFavorites FAVORITES = new JdbcFavorites(AuctionServerApplication::publish);
     private static final JdbcViews VIEWS = new JdbcViews(AuctionServerApplication::publish);
     private static final JdbcPoints POINTS = new JdbcPoints(AuctionServerApplication::publish);
@@ -133,8 +134,9 @@ public final class AuctionServerApplication {
                             yield REVIEWS.ratings(ids, requestId);
                         }
                         case "SELLER_REVIEWS" -> REVIEWS.reviewsOf(command.path("sellerId").asText(""), requestId);
-                        case "BUY_NOW" -> TRADES.buyNow(command.path("auctionId").asLong(),
-                                command.path("buyerId").asText(""), requestId);
+                        case "PURCHASE" -> PAYMENTS.purchase(command.path("productId").asLong(),
+                                command.path("buyerId").asText(""), command.path("amount").asLong(),
+                                command.path("method").asText(""), command.path("orderId").asText(""), requestId);
                         case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);
                         case "CHAT_OPEN" -> PERSISTENT_CHAT.open(command.path("productId").asLong(),
                                 command.path("userId").asText(""), requestId);

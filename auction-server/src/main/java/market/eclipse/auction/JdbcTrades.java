@@ -1,85 +1,17 @@
 package market.eclipse.auction;
 
 import java.sql.*;
-import java.time.Instant;
 import java.util.*;
-import java.util.function.Consumer;
 
-/** Buy-now purchases, and the finished auctions a user took part in. */
+/** The finished auctions and sold products a user took part in (buying is in JdbcPayments). */
 final class JdbcTrades {
     private final String url = System.getenv("DATABASE_URL");
     private final String user = System.getenv("DATABASE_USER");
     private final String password = System.getenv("DATABASE_PASSWORD");
-    private final Consumer<Map<String, Object>> events;
-
-    JdbcTrades(Consumer<Map<String, Object>> events) {
-        this.events = events;
-    }
 
     private boolean configured() {
         return url != null && !url.isBlank() && user != null && !user.isBlank()
                 && password != null && !password.isBlank();
-    }
-
-    /**
-     * Locks the same auctions row as bidding and the closer, so when several people press
-     * buy-now at once exactly one succeeds and the others see the auction already closed.
-     */
-    Map<String, Object> buyNow(long auctionId, String buyerText, String requestId) {
-        if (!configured()) return reject(requestId, "Database connection is not configured");
-        UUID buyer;
-        try { buyer = UUID.fromString(buyerText); }
-        catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid buyer"); }
-        if (auctionId <= 0) return reject(requestId, "Auction not found");
-
-        try (Connection connection = Db.connect()) {
-            connection.setAutoCommit(false);
-            try {
-                UUID seller;
-                long price;
-                try (PreparedStatement lock = connection.prepareStatement(
-                        "select a.status,a.ends_at,a.buy_now_price,p.seller_id from public.auctions a "
-                        + "join public.products p on p.id=a.product_id where a.product_id=? for update of a")) {
-                    lock.setLong(1, auctionId);
-                    try (ResultSet row = lock.executeQuery()) {
-                        if (!row.next()) { connection.rollback(); return reject(requestId, "Auction not found"); }
-                        if (!"OPEN".equals(row.getString("status"))
-                                || !row.getTimestamp("ends_at").toInstant().isAfter(Instant.now())) {
-                            connection.rollback();
-                            return reject(requestId, "Auction closed");
-                        }
-                        seller = row.getObject("seller_id", UUID.class);
-                        if (buyer.equals(seller)) { connection.rollback(); return reject(requestId, "Seller cannot buy"); }
-                        price = row.getLong("buy_now_price");
-                        if (row.wasNull()) { connection.rollback(); return reject(requestId, "Buy-now unavailable"); }
-                    }
-                }
-                try (PreparedStatement finish = connection.prepareStatement(
-                        "update public.auctions set ends_at=greatest(now(),starts_at+interval '1 millisecond'),"
-                        + "version=version+1 where product_id=?")) {
-                    finish.setLong(1, auctionId);
-                    finish.executeUpdate();
-                }
-                JdbcAuctionCloser.Sale sale = JdbcAuctionCloser.completeSale(connection, auctionId, seller, buyer, price);
-                connection.commit();
-                System.out.printf("Auction %d bought now for %d, private room %d%n", auctionId, price, sale.roomId());
-                JdbcAuctionCloser.notifySale(auctionId, seller, buyer, price, sale.roomId(), true);
-                sale.events().forEach(events);
-
-                Map<String, Object> accepted = new HashMap<>();
-                accepted.put("type", "BUY_NOW_ACCEPTED");
-                accepted.put("requestId", requestId);
-                accepted.put("auctionId", auctionId);
-                accepted.put("finalPrice", price);
-                accepted.put("roomId", sale.roomId());
-                return accepted;
-            } catch (SQLException failure) {
-                connection.rollback();
-                return reject(requestId, "Purchase could not be saved");
-            }
-        } catch (SQLException unavailable) {
-            return reject(requestId, "Database unavailable");
-        }
     }
 
     /** Finished auctions the user sold, won, or bid on, in the same shape as the product list API. */
@@ -154,14 +86,6 @@ final class JdbcTrades {
 
     private static Map<String, Object> failed(Map<String, Object> result, String message) {
         result.put("type", "ERROR");
-        result.put("message", message);
-        return result;
-    }
-
-    private static Map<String, Object> reject(String requestId, String message) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", "BUY_NOW_REJECTED");
-        result.put("requestId", requestId);
         result.put("message", message);
         return result;
     }

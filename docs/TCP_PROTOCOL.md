@@ -47,8 +47,8 @@ DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.en
 웹 서버는 HTTP 요청의 로그인 쿠키를 Supabase Auth로 확인한 다음 아래 명령에 검증된 `userId`를 넣어 Java 서버에 전달합니다.
 
 - `CHAT_OPEN`: `productId`, `userId`. Java 서버가 판매자 본인 여부를 확인하고 상품별·구매자별 1:1 방을 생성하거나 기존 방을 반환합니다.
-- `CHAT_LIST`: `userId`. 해당 사용자가 참여한 방만 반환합니다.
-- `CHAT_HISTORY`: `roomId`, `userId`. 방 멤버에게만 메시지 내역을 반환합니다.
+- `CHAT_LIST`: `userId`. 해당 사용자가 참여한 방만 반환합니다. 상품 상태 `product_status`와 거래가 있는 방인지(`has_trade`)도 함께 줍니다.
+- `CHAT_HISTORY`: `roomId`, `userId`. 방 멤버에게만 메시지 내역을 반환합니다. 메시지의 `kind`는 사용자가 보낸 `TEXT` 또는 서버가 남긴 거래 알림 `SYSTEM`입니다.
 - `CHAT_SEND`: `roomId`, `userId`, `content`. 멤버만 메시지를 DB에 저장할 수 있습니다. 이모티콘은 `content`에 `[EMOTICON:win]` 같은 코드로 보내고, 브라우저가 이 코드를 그림으로 표시합니다.
 
 메시지 저장 성공 후 웹 서버는 `CHAT_MESSAGE`를 방의 두 멤버가 연결한 WebSocket에만 보냅니다. 채팅방 생성은 판매자에게 `CHAT_ROOM_CREATED`로 알립니다. 일반 상품 채팅은 `PRODUCT_INQUIRY` 방을 사용하고, 낙찰 후에는 아래 자동 마감 과정에서 `PRIVATE_TRADE` 방이 만들어집니다.
@@ -107,11 +107,16 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - 조회수가 오르면 `VIEW_COUNT`를 모든 서버로 보냅니다. 웹 서버 API: `POST /api/products/:productId/view` (본문 `{"visitorId":"..."}`).
 - `products.view_count` 칸과 `product_views` 표는 `database/view_count.sql`로 추가합니다. 브라우저는 `product_views`를 읽을 수 없습니다. 사용자가 Supabase로 직접 상품을 수정해도 조회수는 바뀌지 않게 막았습니다.
 
-## 즉시구매와 종료된 상품 조회
+## 바로구매·즉시구매 결제와 종료된 상품 조회
 
-- `BUY_NOW`: `requestId`, `auctionId`, `buyerId`. Java 서버가 입찰·자동 마감과 같은 경매 행을 `FOR UPDATE`로 잠그고 상태를 확인하므로, 여러 명이 동시에 눌러도 한 명만 성공합니다.
-- 성공 응답 `BUY_NOW_ACCEPTED`: `auctionId`, `finalPrice`, `roomId`. 낙찰 처리, 거래 기록, 전용 채팅방 생성은 한 트랜잭션으로 저장되고, 커밋 후 `AUCTION_CLOSED`와 `PRIVATE_CHAT_CREATED`를 구독 연결로 보냅니다.
-- 실패 응답 `BUY_NOW_REJECTED`: `message`는 `Auction closed`, `Seller cannot buy`, `Buy-now unavailable`, `Auction not found` 등입니다.
+결제는 **모의 결제**입니다. 실제 돈은 나가지 않으며, 결제 수단만 고르고 카드번호나 계좌번호는 받지도 저장하지도 않습니다. `database/payments.sql`의 `payments`와 `messages.kind`를 씁니다.
+
+- `PURCHASE`: `requestId`, `productId`, `buyerId`, `amount`(구매자가 본 가격), `method`(`CARD`, `TRANSFER`, `EASY_PAY`), `orderId`(결제창마다 만드는 UUID). 일반 상품은 바로구매, 경매는 즉시구매로 처리합니다. 웹 서버 API: `POST /api/products/:id/purchase`. 결제 없이 사던 `BUY_NOW`는 없앴습니다.
+- 일반 상품은 판매 확정·수정·내리기와 같은 상품 행을, 경매는 입찰·자동 마감과 같은 경매 행을 `FOR UPDATE`로 잠급니다. 여러 명이 동시에 결제해도 한 명만 성공하고 나머지는 결제되지 않습니다. 일반 상품은 문의방 만들기(`CHAT_OPEN`)와 같은 잠금도 먼저 잡으므로 같은 구매자의 방이 두 개 생기지 않습니다.
+- 결제 기록, 거래, 상품 `SOLD`, 채팅방, 채팅방 알림을 한 트랜잭션으로 저장합니다. 하나라도 실패하면 모두 취소됩니다. 일반 상품은 기존 문의방이 있으면 그 방을 쓰고, 경매는 전용 거래 채팅방을 만듭니다.
+- 응답을 받지 못해 같은 `orderId`로 다시 보내면 새로 결제하지 않고 처음 결과를 돌려줍니다. 다른 사람이나 다른 상품이 쓴 `orderId`는 거절합니다.
+- 성공 응답 `PURCHASE_ACCEPTED`: `productId`, `amount`, `roomId`. 실패 응답 `PURCHASE_REJECTED`: `Product closed`, `Price changed`(결제하는 사이 가격이 바뀜), `Seller cannot buy`, `Buy-now unavailable`, `Product not found`, `Invalid order`, `Invalid method`.
+- 채팅방 알림은 `kind`가 `SYSTEM`인 메시지입니다. 사용자가 보내는 메시지는 항상 `TEXT`라서 가짜 결제 알림을 만들 수 없습니다. 커밋 후 판매자와 구매자에게만 `CHAT_MESSAGE`와 `TRADE_UPDATED`를 보내고, 일반 상품은 모든 화면에 `PRODUCT_UPDATED`를, 경매는 `AUCTION_CLOSED`와 `PRIVATE_CHAT_CREATED`를 보냅니다. 알림함에는 판매자에게 `SALE_PAID`, 구매자에게 `PAID`를 저장합니다.
 - `CLOSED_PRODUCTS`: `requestId`, `userId`. 이 사용자가 판매했거나 낙찰받았거나 입찰한 종료 경매를 최근 순으로 최대 50개 돌려줍니다. 웹 서버의 `GET /api/me/products`가 내 상점 화면에 사용합니다.
 
 
@@ -151,10 +156,10 @@ Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 
 
 `database/reviews.sql`의 `reviews`(거래당 후기 1개), `notifications`(알림함), `transactions.completed_at`을 씁니다.
 
-- 거래는 경매 낙찰·즉시구매 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어집니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
-- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
+- 거래는 경매 낙찰이나 결제(`PURCHASE`) 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어질 수도 있습니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
+- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
 - `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 웹 서버 API: `POST /api/trades/:productId/complete`.
 - `REVIEW_WRITE`: `requestId`, `userId`, `productId`, `rating`(1~5), `content`(500자 이하). 거래 완료 후 구매자만, 거래당 한 번(`transaction_id` 유일). 웹 서버 API: `POST /api/trades/:productId/review`.
 - `SELLER_RATINGS`(`sellerIds`)는 판매자별 평균 별점과 후기 수를, `SELLER_REVIEWS`(`sellerId`)는 최근 후기 5개(구매자 닉네임은 가림)를 돌려줍니다. 웹 서버는 상품 목록에 `seller_rating`을 붙이고, `GET /api/sellers/:id/reviews`로 후기를 보여 줍니다.
 - 거래 상태가 바뀌면 두 사람에게 `TRADE_UPDATED`(`productId`, `memberIds`)를 보냅니다.
-- 알림: 입찰 밀림(`OUTBID`), 찜한 경매 마감 1분 전(`ENDING`), 낙찰·즉시구매(`WON`, `SOLD`), 유찰(`EXPIRED`), 판매 확정(`SOLD_TO_YOU`), 거래 완료(`TRADE_DONE`), 후기(`REVIEW`)를 `notifications`에 저장하고 `NOTIFICATION`(`notification`, `memberIds`)으로 받는 사람에게만 보냅니다. 저장은 알림 전용 스레드가 따로 해서, 입찰이나 마감 처리가 연결을 붙잡은 채 기다리지 않습니다. `NOTIFICATIONS`(최근 30개와 안 읽은 수), `NOTIFICATIONS_READ`(모두 읽음). 웹 서버 API: `GET /api/notifications`, `POST /api/notifications/read`.
+- 알림: 입찰 밀림(`OUTBID`), 찜한 경매 마감 1분 전(`ENDING`), 낙찰(`WON`, `SOLD`), 결제(`PAID`, `SALE_PAID`), 유찰(`EXPIRED`), 판매 확정(`SOLD_TO_YOU`), 거래 완료(`TRADE_DONE`), 후기(`REVIEW`)를 `notifications`에 저장하고 `NOTIFICATION`(`notification`, `memberIds`)으로 받는 사람에게만 보냅니다. 저장은 알림 전용 스레드가 따로 해서, 입찰이나 마감 처리가 연결을 붙잡은 채 기다리지 않습니다. `NOTIFICATIONS`(최근 30개와 안 읽은 수), `NOTIFICATIONS_READ`(모두 읽음). 웹 서버 API: `GET /api/notifications`, `POST /api/notifications/read`.

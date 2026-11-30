@@ -67,29 +67,7 @@ final class JdbcChat {
                     connection.rollback();
                     return error(requestId, "내 상품에는 채팅을 시작할 수 없습니다.");
                 }
-                Long roomId = null;
-                try (PreparedStatement query = connection.prepareStatement(
-                        "select r.id from public.chat_rooms r join public.chat_room_members m "
-                        + "on m.room_id=r.id and m.user_id=? where r.product_id=? "
-                        + "and r.room_type='PRODUCT_INQUIRY' limit 1")) {
-                    query.setObject(1, buyer);
-                    query.setLong(2, productId);
-                    try (ResultSet row = query.executeQuery()) { if (row.next()) roomId = row.getLong(1); }
-                }
-                if (roomId == null) {
-                    try (PreparedStatement insert = connection.prepareStatement(
-                            "insert into public.chat_rooms(product_id,room_type) "
-                            + "values(?,'PRODUCT_INQUIRY') returning id")) {
-                        insert.setLong(1, productId);
-                        try (ResultSet row = insert.executeQuery()) { row.next(); roomId = row.getLong(1); }
-                    }
-                    try (PreparedStatement members = connection.prepareStatement(
-                            "insert into public.chat_room_members(room_id,user_id) values(?,?),(?,?)")) {
-                        members.setLong(1, roomId); members.setObject(2, seller);
-                        members.setLong(3, roomId); members.setObject(4, buyer);
-                        members.executeUpdate();
-                    }
-                }
+                long roomId = inquiryRoom(connection, productId, seller, buyer);
                 connection.commit();
                 Map<String, Object> event = new HashMap<>();
                 event.put("type", "CHAT_ROOM_CREATED");
@@ -107,11 +85,48 @@ final class JdbcChat {
         } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
     }
 
+    /** The buyer's inquiry room, created if needed. The caller holds pg_advisory_xact_lock(productId). */
+    static long inquiryRoom(Connection connection, long productId, UUID seller, UUID buyer) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(
+                "select r.id from public.chat_rooms r join public.chat_room_members m "
+                + "on m.room_id=r.id and m.user_id=? where r.product_id=? "
+                + "and r.room_type='PRODUCT_INQUIRY' limit 1")) {
+            query.setObject(1, buyer);
+            query.setLong(2, productId);
+            try (ResultSet row = query.executeQuery()) { if (row.next()) return row.getLong(1); }
+        }
+        long roomId;
+        try (PreparedStatement insert = connection.prepareStatement(
+                "insert into public.chat_rooms(product_id,room_type) values(?,'PRODUCT_INQUIRY') returning id")) {
+            insert.setLong(1, productId);
+            try (ResultSet row = insert.executeQuery()) { row.next(); roomId = row.getLong(1); }
+        }
+        try (PreparedStatement members = connection.prepareStatement(
+                "insert into public.chat_room_members(room_id,user_id) values(?,?),(?,?)")) {
+            members.setLong(1, roomId); members.setObject(2, seller);
+            members.setLong(3, roomId); members.setObject(4, buyer);
+            members.executeUpdate();
+        }
+        return roomId;
+    }
+
+    /** Saves a trade notice in the caller's transaction. People can only send TEXT, so it cannot be faked. */
+    static Map<String, Object> systemMessage(Connection connection, long roomId, UUID cause, String content)
+            throws SQLException {
+        try (PreparedStatement insert = connection.prepareStatement(
+                "insert into public.messages(room_id,sender_id,content,kind) values(?,?,?,'SYSTEM') "
+                + "returning id,room_id,sender_id,content,kind,created_at")) {
+            insert.setLong(1, roomId); insert.setObject(2, cause); insert.setString(3, content);
+            try (ResultSet row = insert.executeQuery()) { row.next(); return message(row); }
+        }
+    }
+
     Map<String, Object> list(String userText, String requestId) {
         UUID member;
         try { member = userId(userText); }
         catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
-        String sql = "select r.id,r.product_id,r.room_type,p.title,p.price,p.image_path,"
+        String sql = "select r.id,r.product_id,r.room_type,p.title,p.price,p.image_path,p.status as product_status,"
+                + "r.transaction_id is not null as has_trade,"
                 + "other.user_id as other_id,coalesce(profile.nickname,'사용자') as other_name,"
                 + "last.content as last_message,last.created_at as last_time "
                 + "from public.chat_room_members mine "
@@ -131,6 +146,8 @@ final class JdbcChat {
                     room.put("id", row.getLong("id"));
                     room.put("product_id", row.getLong("product_id"));
                     room.put("room_type", row.getString("room_type"));
+                    room.put("product_status", row.getString("product_status"));
+                    room.put("has_trade", row.getBoolean("has_trade"));
                     room.put("title", row.getString("title"));
                     room.put("price", row.getLong("price"));
                     room.put("image_path", row.getString("image_path"));
@@ -157,7 +174,7 @@ final class JdbcChat {
             if (!isMember(connection, roomId, member)) return error(requestId, "Not a room member");
             List<Map<String, Object>> messages = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
-                    "select id,sender_id,content,created_at from public.messages "
+                    "select id,sender_id,content,kind,created_at from public.messages "
                     + "where room_id=? order by id asc limit 200")) {
                 query.setLong(1, roomId);
                 try (ResultSet row = query.executeQuery()) {
@@ -186,7 +203,7 @@ final class JdbcChat {
                 Map<String, Object> saved;
                 try (PreparedStatement insert = connection.prepareStatement(
                         "insert into public.messages(room_id,sender_id,content) values(?,?,?) "
-                        + "returning id,room_id,sender_id,content,created_at")) {
+                        + "returning id,room_id,sender_id,content,kind,created_at")) {
                     insert.setLong(1, roomId); insert.setObject(2, member); insert.setString(3, content.trim());
                     try (ResultSet row = insert.executeQuery()) { row.next(); saved = message(row); }
                 }
@@ -230,6 +247,7 @@ final class JdbcChat {
         catch (SQLException ignored) { /* History already identifies its room. */ }
         result.put("sender_id", row.getString("sender_id"));
         result.put("content", row.getString("content"));
+        result.put("kind", row.getString("kind"));
         result.put("created_at", row.getTimestamp("created_at").toInstant().toString());
         return result;
     }

@@ -15,8 +15,8 @@ import java.util.function.Consumer;
 /**
  * 거래 완료와 후기·별점.
  *
- * A trade starts when an auction is won or bought now, or when the seller of a fixed-price
- * product picks a buyer in their inquiry chat (판매 확정). The buyer presses 거래 완료 after
+ * A trade starts when an auction is won, when a product is paid for (JdbcPayments), or when the
+ * seller of a fixed-price product picks a buyer in their inquiry chat (판매 확정). The buyer presses 거래 완료 after
  * receiving the item, and only then may write one review (1-5 stars) about the seller.
  * Every step locks the product or the trade row, so pressing a button twice, or from two tabs,
  * changes it once.
@@ -75,9 +75,9 @@ final class JdbcReviews {
             }
             Map<String, Object> trade = null;
             try (PreparedStatement query = connection.prepareStatement(
-                    "select t.status, t.buyer_id, t.final_price, t.completed_at, rv.rating, rv.content "
+                    "select t.status, t.buyer_id, t.final_price, t.completed_at, rv.rating, rv.content, pay.method "
                     + "from public.transactions t left join public.reviews rv on rv.transaction_id = t.id "
-                    + "where t.product_id = ?")) {
+                    + "left join public.payments pay on pay.transaction_id = t.id where t.product_id = ?")) {
                 query.setLong(1, productId);
                 try (ResultSet row = query.executeQuery()) {
                     if (row.next()) {
@@ -92,6 +92,7 @@ final class JdbcReviews {
                             trade.put("completedAt", completed == null ? null : completed.toInstant().toString());
                             int rating = row.getInt(5);
                             if (!row.wasNull()) trade.put("review", Map.of("rating", rating, "content", row.getString(6)));
+                            trade.put("paidBy", row.getString(7)); // Payment method, or null if not paid here.
                         }
                     }
                 }
