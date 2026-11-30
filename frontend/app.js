@@ -70,7 +70,7 @@ function seedState() {
     {id:'s6',title:'블루투스 스피커 · 구성품 포함',category:'디지털·가전',image:'speaker',price:90000,seller:'사운드룸',type:'sale',condition:'사용감 적음'},
   ];
   return {
-    version:1,likes:[],chats:[],
+    version:1,chats:[],
     products:items.map((item,index) => ({...item,image:`assets/${item.image}.jpg`,status:'open',createdAt:now-index*3600000,endsAt:item.duration?now+item.duration*1000:null,views:148+index*37,likes:8+index*3,increment:5000,antiSniping:true,description:'취향에 맞는 새 주인을 기다리고 있어요.\n사진과 같은 구성으로 보내드립니다. 사용 후에는 깨끗하게 보관했어요.\n\n상태와 구성품은 거래 전에 채팅으로 편하게 확인해 주세요.\n전국 택배 거래 가능합니다.',bids:item.type==='auction'?[
       {name:'취향탐험가',amount:item.price,time:now-62000},
       {name:'오후산책',amount:item.price-5000,time:now-240000},
@@ -82,7 +82,10 @@ function seedState() {
 function readState() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved?.version === 1 && Array.isArray(saved.products) && Array.isArray(saved.chats) && Array.isArray(saved.likes)) return saved;
+    if (saved?.version === 1 && Array.isArray(saved.products) && Array.isArray(saved.chats)) {
+      delete saved.likes; // Older versions kept 찜 in the browser; that list belongs to no account.
+      return saved;
+    }
   } catch { /* A new demo starts when browser storage is unavailable. */ }
   return seedState();
 }
@@ -120,23 +123,21 @@ function fromApiProduct(row) {
   };
 }
 
-// 찜: real products are saved per account on the server; the sample products stay in this browser.
+// 찜 is saved per account on the server. Signed out, nothing is 찜; sample products cannot be 찜.
 let remoteLikes = new Set();
 const announcedEndings = new Set();
 function isLiked(id) {
-  return String(id).startsWith('db-') ? remoteLikes.has(String(id)) : state.likes.includes(id);
+  return Boolean(signedInUser) && remoteLikes.has(String(id));
 }
 function likeCount(product) {
   // The server count already includes this account's own 찜.
-  return product.remote ? (product.likes || 0) : product.likes + (isLiked(product.id) ? 1 : 0);
+  return product.likes || 0;
 }
 async function loadRemoteFavorites() {
   const reply = await fetch('/api/favorites').then(response => response.ok ? response.json() : null).catch(() => null);
   if (!reply) return;
   remoteLikes = new Set((reply.mine || []).map(id => `db-${id}`));
   for (const product of state.products) if (product.remote) product.likes = Number(reply.counts?.[product.databaseId] || 0);
-  // Older versions kept real products' 찜 in the browser; that list belongs to no account.
-  state.likes = state.likes.filter(id => !String(id).startsWith('db-'));
 }
 async function toggleRemoteLike(product) {
   if (!requireLogin('찜하려면 먼저 로그인해 주세요.')) return;
@@ -227,7 +228,7 @@ function setAccount(user) {
     pointsInfo = null;
     state.chats = state.chats.filter(chat => !chat.remote);
     save();
-    if (route()[0] === 'chat') render();
+    if (['chat', 'likes'].includes(route()[0])) render();
   }
   if (user) {
     void loadRemoteChats();
@@ -622,7 +623,11 @@ function renderHome(page) {
   const type = page==='auction'?'auction':page==='market'?'sale':page==='search'?listType:'all';
   const isHome = !page && !searchQuery && selectedCategory==='전체';
   const isLikes = page==='likes';
-  let products = isLikes?state.products.filter(product=>isLiked(product.id) && (!signedInUser || product.remote)):filteredProducts(type);
+  if (isLikes && !signedInUser) {
+    app.innerHTML = `<section class="page-title"><h1>찜한 상품</h1></section><div class="empty">${icon('heart')}<h3>로그인이 필요해요</h3><p>로그인하면 찜한 상품을 볼 수 있어요.</p><button class="btn primary" type="button" data-action="auth-login">로그인</button></div>`;
+    return;
+  }
+  let products = isLikes?state.products.filter(product=>isLiked(product.id)):filteredProducts(type);
   const likedAll = isLikes ? products : [];
   // 찜한 상품: what can still be bought first; filter by 판매·경매 중 / 판매완료.
   if (isLikes) products = openFirst(products.filter(product => likesFilter === 'all' || (likesFilter === 'open') === (product.status === 'open')));
@@ -1240,10 +1245,7 @@ document.addEventListener('click',event=>{
     if(!requireLogin('찜하려면 먼저 로그인해 주세요.')) return;
     const likedProduct=getProduct(id);
     if(likedProduct?.remote) { void toggleRemoteLike(likedProduct); return; }
-    state.likes=state.likes.includes(id)?state.likes.filter(value=>value!==id):[...state.likes,id];
-    save();
-    if(route()[0]==='likes') render(); else updateLikeUI(id);
-    toast(state.likes.includes(id)?'찜한 상품에 담았어요.':'찜한 상품에서 해제했어요.');
+    toast('체험용 상품은 찜할 수 없어요. 실제 상품을 찜해 주세요.');
   }
   if(action==='category') {
     selectedCategory=button.dataset.category;shownCount=10;dialog.close();
