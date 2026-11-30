@@ -142,8 +142,12 @@ final class JdbcFavorites {
                     event.put("auctionId", auctionId);
                     event.put("title", row.getString("title"));
                     event.put("endsAt", endsAt.toString());
-                    event.put("memberIds", List.of((String[]) row.getArray("members").getArray()));
+                    List<String> members = List.of((String[]) row.getArray("members").getArray());
+                    event.put("memberIds", members);
                     events.accept(event);
+                    for (String member : members)
+                        JdbcNotifications.add(member, "ENDING", "찜한 경매 \"" + row.getString("title") + "\"이(가) 1분 안에 끝나요.",
+                                "#/product/db-" + auctionId);
                 }
             }
             Instant forgetBefore = Instant.now().minusSeconds(3_600);

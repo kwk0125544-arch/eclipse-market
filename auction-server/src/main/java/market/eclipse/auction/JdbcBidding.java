@@ -57,6 +57,8 @@ final class JdbcBidding {
                         outbid.put("currentPrice", result.get("currentPrice"));
                         outbid.put("memberIds", List.of(previousLeader));
                         events.accept(outbid);
+                        JdbcNotifications.add(previousLeader, "OUTBID", "\"" + title + "\" 경매에서 입찰가가 밀렸어요. 지금 "
+                                + JdbcNotifications.won((Long) result.get("currentPrice")) + "이에요.", "#/product/db-" + auctionId);
                     }
                 }
                 else connection.rollback();

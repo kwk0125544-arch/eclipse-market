@@ -145,3 +145,16 @@ Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 
 - `PRODUCT_CANCEL`: `requestId`, `userId`, `productId`. 상품과 경매를 `CANCELLED`로 바꿉니다. 응답 `PRODUCT_REMOVED`. 웹 서버 API: `DELETE /api/products/:id`.
 - 거절 `PRODUCT_REJECTED`: `Has bids`, `Not your product`, `Product closed`, `Product not found`, `Invalid auction prices`, `Invalid product`.
 - 성공하면 `PRODUCT_UPDATED` 또는 `PRODUCT_REMOVED`(`productId`)를 모든 서버에 보내고, 화면은 상품 목록을 다시 불러옵니다.
+
+
+## 거래 완료, 후기·별점, 알림함
+
+`database/reviews.sql`의 `reviews`(거래당 후기 1개), `notifications`(알림함), `transactions.completed_at`을 씁니다.
+
+- 거래는 경매 낙찰·즉시구매 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어집니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
+- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
+- `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 웹 서버 API: `POST /api/trades/:productId/complete`.
+- `REVIEW_WRITE`: `requestId`, `userId`, `productId`, `rating`(1~5), `content`(500자 이하). 거래 완료 후 구매자만, 거래당 한 번(`transaction_id` 유일). 웹 서버 API: `POST /api/trades/:productId/review`.
+- `SELLER_RATINGS`(`sellerIds`)는 판매자별 평균 별점과 후기 수를, `SELLER_REVIEWS`(`sellerId`)는 최근 후기 5개(구매자 닉네임은 가림)를 돌려줍니다. 웹 서버는 상품 목록에 `seller_rating`을 붙이고, `GET /api/sellers/:id/reviews`로 후기를 보여 줍니다.
+- 거래 상태가 바뀌면 두 사람에게 `TRADE_UPDATED`(`productId`, `memberIds`)를 보냅니다.
+- 알림: 입찰 밀림(`OUTBID`), 찜한 경매 마감 1분 전(`ENDING`), 낙찰·즉시구매(`WON`, `SOLD`), 유찰(`EXPIRED`), 판매 확정(`SOLD_TO_YOU`), 거래 완료(`TRADE_DONE`), 후기(`REVIEW`)를 `notifications`에 저장하고 `NOTIFICATION`(`notification`, `memberIds`)으로 받는 사람에게만 보냅니다. 저장은 알림 전용 스레드가 따로 해서, 입찰이나 마감 처리가 연결을 붙잡은 채 기다리지 않습니다. `NOTIFICATIONS`(최근 30개와 안 읽은 수), `NOTIFICATIONS_READ`(모두 읽음). 웹 서버 API: `GET /api/notifications`, `POST /api/notifications/read`.

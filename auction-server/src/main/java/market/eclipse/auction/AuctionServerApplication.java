@@ -22,6 +22,7 @@ public final class AuctionServerApplication {
     private static final JdbcPoints POINTS = new JdbcPoints(AuctionServerApplication::publish);
     private static final JdbcMole MOLE = new JdbcMole(AuctionServerApplication::publish);
     private static final JdbcProducts PRODUCTS = new JdbcProducts(AuctionServerApplication::publish);
+    private static final JdbcReviews REVIEWS = new JdbcReviews(AuctionServerApplication::publish);
     /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
@@ -31,6 +32,7 @@ public final class AuctionServerApplication {
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
         JdbcAuctionCloser closer = new JdbcAuctionCloser(AuctionServerApplication::publish);
         if (closer.configured()) {
+            JdbcNotifications.init(AuctionServerApplication::publish);
             BUS.start();
             timer.scheduleWithFixedDelay(closer::closeDue, 1, 1, TimeUnit.SECONDS);
             timer.scheduleWithFixedDelay(FAVORITES::announceEndingSoon, 2, 5, TimeUnit.SECONDS);
@@ -118,6 +120,19 @@ public final class AuctionServerApplication {
                                 command.hasNonNull("imagePath") ? command.path("imagePath").asText() : null, requestId);
                         case "PRODUCT_CANCEL" -> PRODUCTS.cancel(command.path("userId").asText(""),
                                 command.path("productId").asLong(), requestId);
+                        case "NOTIFICATIONS" -> JdbcNotifications.list(command.path("userId").asText(""), requestId);
+                        case "NOTIFICATIONS_READ" -> JdbcNotifications.readAll(command.path("userId").asText(""), requestId);
+                        case "TRADE_INFO" -> REVIEWS.info(command.path("userId").asText(""), command.path("roomId").asLong(), requestId);
+                        case "TRADE_SELL" -> REVIEWS.sellTo(command.path("userId").asText(""), command.path("roomId").asLong(), requestId);
+                        case "TRADE_COMPLETE" -> REVIEWS.complete(command.path("userId").asText(""), command.path("productId").asLong(), requestId);
+                        case "REVIEW_WRITE" -> REVIEWS.review(command.path("userId").asText(""), command.path("productId").asLong(),
+                                command.path("rating").asInt(), command.path("content").asText(""), requestId);
+                        case "SELLER_RATINGS" -> {
+                            List<String> ids = new ArrayList<>();
+                            command.path("sellerIds").forEach(id -> ids.add(id.asText("")));
+                            yield REVIEWS.ratings(ids, requestId);
+                        }
+                        case "SELLER_REVIEWS" -> REVIEWS.reviewsOf(command.path("sellerId").asText(""), requestId);
                         case "BUY_NOW" -> TRADES.buyNow(command.path("auctionId").asLong(),
                                 command.path("buyerId").asText(""), requestId);
                         case "CLOSED_PRODUCTS" -> TRADES.closedProducts(command.path("userId").asText(""), requestId);

@@ -63,6 +63,7 @@ final class JdbcTrades {
                 JdbcAuctionCloser.Sale sale = JdbcAuctionCloser.completeSale(connection, auctionId, seller, buyer, price);
                 connection.commit();
                 System.out.printf("Auction %d bought now for %d, private room %d%n", auctionId, price, sale.roomId());
+                JdbcAuctionCloser.notifySale(auctionId, seller, buyer, price, sale.roomId(), true);
                 sale.events().forEach(events);
 
                 Map<String, Object> accepted = new HashMap<>();
@@ -92,15 +93,19 @@ final class JdbcTrades {
         String sql = "select p.id,p.seller_id,p.sale_type,p.title,p.description,p.category,p.condition_grade,"
                 + "p.price,p.image_path,p.status,p.view_count,p.created_at,s.nickname,a.start_price,a.current_price,"
                 + "a.buy_now_price,a.bid_increment,a.ends_at,a.status as auction_status,a.version,"
-                + "coalesce(a.winner_id=?,false) as is_buyer "
-                + "from public.products p join public.auctions a on a.product_id=p.id "
+                + "coalesce(a.winner_id=?,false) or coalesce(t.buyer_id=?,false) as is_buyer "
+                + "from public.products p left join public.auctions a on a.product_id=p.id "
+                + "left join public.transactions t on t.product_id=p.id "
                 + "left join public.profiles s on s.id=p.seller_id "
-                + "where a.status<>'OPEN' and a.status<>'SCHEDULED' and (p.seller_id=? or a.winner_id=? "
-                + "or exists(select 1 from public.bids b where b.auction_id=p.id and b.bidder_id=?)) "
-                + "order by a.ends_at desc limit 50";
+                // Finished auctions the person sold, won or bid on ...
+                + "where (a.product_id is not null and a.status<>'OPEN' and a.status<>'SCHEDULED' and (p.seller_id=? or a.winner_id=? "
+                + "or exists(select 1 from public.bids b where b.auction_id=p.id and b.bidder_id=?))) "
+                // ... and fixed-price products they sold or bought (판매 확정).
+                + "or (a.product_id is null and p.status='SOLD' and (t.seller_id=? or t.buyer_id=?)) "
+                + "order by coalesce(a.ends_at, t.created_at) desc limit 50";
         try (Connection connection = Db.connect();
              PreparedStatement query = connection.prepareStatement(sql)) {
-            for (int index = 1; index <= 4; index++) query.setObject(index, member);
+            for (int index = 1; index <= 7; index++) query.setObject(index, member);
             List<Map<String, Object>> products = new ArrayList<>();
             try (ResultSet row = query.executeQuery()) {
                 while (row.next()) products.add(product(row));
@@ -115,12 +120,14 @@ final class JdbcTrades {
 
     private static Map<String, Object> product(ResultSet row) throws SQLException {
         Map<String, Object> auction = new HashMap<>();
+        boolean isAuction = "AUCTION".equals(row.getString("sale_type"));
         auction.put("start_price", row.getLong("start_price"));
         auction.put("current_price", row.getLong("current_price"));
         long buyNow = row.getLong("buy_now_price");
         auction.put("buy_now_price", row.wasNull() ? null : buyNow);
         auction.put("bid_increment", row.getLong("bid_increment"));
-        auction.put("ends_at", row.getTimestamp("ends_at").toInstant().toString());
+        Timestamp endsAt = row.getTimestamp("ends_at");
+        auction.put("ends_at", endsAt == null ? null : endsAt.toInstant().toString());
         auction.put("status", row.getString("auction_status"));
         auction.put("version", row.getLong("version"));
 
@@ -140,7 +147,7 @@ final class JdbcTrades {
         Map<String, Object> profile = new HashMap<>();
         profile.put("nickname", row.getString("nickname"));
         product.put("profiles", profile);
-        product.put("auctions", auction);
+        product.put("auctions", isAuction ? auction : null);
         product.put("is_buyer", row.getBoolean("is_buyer"));
         return product;
     }

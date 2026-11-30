@@ -25,7 +25,7 @@ Java 경매 서버가 입찰 검증, 경매별 동시성 제어, 타이머와 �
 
 ## 빠른 시작
 
-1. Supabase 프로젝트를 만들고 `database/schema.sql`, `database/view_count.sql`, `database/mole_event.sql`, `database/points.sql`, `database/price_limits.sql`을 SQL Editor에서 차례로 실행합니다.
+1. Supabase 프로젝트를 만들고 `database/schema.sql`, `database/view_count.sql`, `database/mole_event.sql`, `database/points.sql`, `database/price_limits.sql`, `database/reviews.sql`을 SQL Editor에서 차례로 실행합니다.
 2. `.env.example`을 `.env`로 복사하고 Supabase 연결 값을 로컬에서 입력합니다.
 3. Java 17 이상으로 `auction-server`에서 Windows는 `gradlew.bat run`, macOS/Linux는 `./gradlew run`을 실행합니다.
 4. `web-server`에서 `npm install` 후 `npm run dev`를 실행합니다.

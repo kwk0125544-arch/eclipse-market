@@ -93,12 +93,14 @@ final class JdbcAuctionCloser {
                 }
                 connection.commit();
                 System.out.printf("Auction %d expired without bids%n", auctionId);
+                JdbcNotifications.aboutProduct(seller, "EXPIRED", auctionId, "{title} 경매가 입찰 없이 끝났어요.", "#/product/db-" + auctionId);
                 return List.of(closedEvent(auctionId, "EXPIRED", null, null, null));
             }
 
             Sale sale = completeSale(connection, auctionId, seller, winner, finalPrice);
             connection.commit();
             System.out.printf("Auction %d sold for %d, private room %d%n", auctionId, finalPrice, sale.roomId());
+            notifySale(auctionId, seller, winner, finalPrice, sale.roomId(), false);
             return sale.events();
         } catch (SQLException failure) {
             connection.rollback();
@@ -106,6 +108,15 @@ final class JdbcAuctionCloser {
         } finally {
             connection.setAutoCommit(true);
         }
+    }
+
+    /** Saves 낙찰/판매 notifications for both people after the sale is committed. */
+    static void notifySale(long auctionId, UUID seller, UUID buyer, long price, long roomId, boolean buyNow) {
+        String chat = "#/chat/server-room-" + roomId;
+        JdbcNotifications.aboutProduct(buyer, "WON", auctionId, "{title}을(를) " + JdbcNotifications.won(price)
+                + (buyNow ? "에 즉시구매했어요." : "에 낙찰받았어요!") + " 판매자와 거래 채팅방이 열렸어요.", chat);
+        JdbcNotifications.aboutProduct(seller, "SOLD", auctionId, "{title}이(가) " + JdbcNotifications.won(price)
+                + (buyNow ? "에 즉시구매됐어요." : "에 낙찰됐어요.") + " 구매자와 거래 채팅방이 열렸어요.", chat);
     }
 
     /** What a finished sale created: its private chat room and the events to publish after commit. */
