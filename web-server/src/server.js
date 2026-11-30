@@ -464,6 +464,7 @@ app.delete('/api/products/:id', async (request, response) => {
 const tradeMessages = {
   'Not the buyer': '구매자만 할 수 있어요.',
   'Already completed': '이미 거래 완료된 거래예요.',
+  'Not paid': '낙찰 상품은 결제한 뒤에 거래 완료를 누를 수 있어요.',
   'Not completed': '거래 완료를 누른 뒤에 후기를 쓸 수 있어요.',
   'Already reviewed': '이미 후기를 남겼어요.',
   'Not your product': '내 상품만 판매 확정할 수 있어요.',
@@ -584,10 +585,10 @@ app.get('/api/auctions/:id/bids', async (request, response) => {
   }
 });
 
-// 바로구매·즉시구매: a mock payment, so only the chosen method is sent, never card or account numbers.
-// The Java server pays, sells and posts the chat notice in one transaction, for one buyer only.
+// 바로구매·즉시구매 (PURCHASE) and 낙찰 결제 (TRADE_PAY): a mock payment, so only the chosen method is sent, never card or account numbers.
+// The Java server saves the payment and its chat notice (and the sale, for PURCHASE) in one transaction.
 const paymentMethods = new Set(['CARD', 'TRANSFER', 'EASY_PAY']);
-app.post('/api/products/:id/purchase', async (request, response) => {
+async function payThroughJava(type, request, response) {
   const user = await signedInUser(request, response);
   if (!user) return;
   const productId = Number(request.params.id);
@@ -600,7 +601,7 @@ app.post('/api/products/:id/purchase', async (request, response) => {
   }
   let result;
   try {
-    result = await requestAuctionServer({ type: 'PURCHASE', requestId: randomUUID(), productId, buyerId: user.id, amount, method, orderId });
+    result = await requestAuctionServer({ type, requestId: randomUUID(), productId, buyerId: user.id, amount, method, orderId });
   } catch {
     return response.status(503).json({ error: '결제 결과를 확인하지 못했어요. 다시 눌러도 두 번 결제되지 않아요.' });
   }
@@ -611,13 +612,20 @@ app.post('/api/products/:id/purchase', async (request, response) => {
       'Seller cannot buy': '내 상품은 구매할 수 없어요.',
       'Buy-now unavailable': '즉시구매가 없는 상품이에요.',
       'Product not found': '상품을 찾을 수 없어요.',
+      'No trade': '낙찰된 거래를 찾을 수 없어요.',
+      'Not the buyer': '낙찰받은 사람만 결제할 수 있어요.',
+      'Not an auction': '결제할 낙찰 거래가 아니에요.',
+      'Already paid': '이미 결제한 거래예요. 다시 결제되지 않았어요.',
+      'Trade closed': '이미 끝난 거래예요. 결제되지 않았어요.',
       'Invalid order': '결제 정보가 맞지 않아요. 결제창을 다시 열어 주세요.'
     };
     const known = messages[result.message];
     return response.status(known ? 409 : 503).json({ error: known || '결제를 처리하지 못했어요. 다시 눌러도 두 번 결제되지 않아요.' });
   }
   return response.status(201).json({ productId: result.productId, amount: result.amount, roomId: result.roomId });
-});
+}
+app.post('/api/products/:id/purchase', (request, response) => payThroughJava('PURCHASE', request, response));
+app.post('/api/trades/:id/pay', (request, response) => payThroughJava('TRADE_PAY', request, response));
 
 // Favorites (찜) are saved per account through the Java server, which can count everyone's.
 app.get('/api/favorites', async (request, response) => {
