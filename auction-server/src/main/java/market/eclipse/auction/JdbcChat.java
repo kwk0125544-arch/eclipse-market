@@ -145,13 +145,15 @@ final class JdbcChat {
         String sql = "select r.id,r.product_id,r.room_type,p.title,p.price,p.image_path,p.status as product_status,"
                 + "r.transaction_id is not null as has_trade,"
                 + "other.user_id as other_id,coalesce(profile.nickname,'사용자') as other_name,"
-                + "last.content as last_message,last.created_at as last_time "
+                + "last.content as last_message,last.created_at as last_time,coalesce(last.id,0) as last_message_id,"
+                + "(select count(*) from public.messages u where u.room_id=r.id and u.id>mine.last_read_id "
+                + "and u.sender_id<>mine.user_id) as unread "
                 + "from public.chat_room_members mine "
                 + "join public.chat_rooms r on r.id=mine.room_id "
                 + "join public.products p on p.id=r.product_id "
                 + "join public.chat_room_members other on other.room_id=r.id and other.user_id<>? "
                 + "left join public.profiles profile on profile.id=other.user_id "
-                + "left join lateral (select case when p.seller_id=mine.user_id then coalesce(seller_content,content) "
+                + "left join lateral (select id,case when p.seller_id=mine.user_id then coalesce(seller_content,content) "
                 + "else content end as content,created_at from public.messages "
                 + "where room_id=r.id order by id desc limit 1) last on true "
                 + "where mine.user_id=? order by coalesce(last.created_at,r.created_at) desc";
@@ -174,6 +176,8 @@ final class JdbcChat {
                     room.put("last_message", row.getString("last_message"));
                     Timestamp last = row.getTimestamp("last_time");
                     room.put("last_time", last == null ? null : last.toInstant().toString());
+                    room.put("last_message_id", row.getLong("last_message_id"));
+                    room.put("unread", row.getLong("unread")); // Only the other person's messages count.
                     rooms.add(room);
                 }
             }
@@ -192,10 +196,11 @@ final class JdbcChat {
             if (!isMember(connection, roomId, member)) return error(requestId, "Not a room member");
             List<Map<String, Object>> messages = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
-                    "select m.id,m.sender_id,case when p.seller_id=? then coalesce(m.seller_content,m.content) "
+                    // The newest 200, shown oldest first.
+                    "select * from (select m.id,m.sender_id,case when p.seller_id=? then coalesce(m.seller_content,m.content) "
                     + "else m.content end as content,m.kind,m.created_at from public.messages m "
                     + "join public.chat_rooms r on r.id=m.room_id join public.products p on p.id=r.product_id "
-                    + "where m.room_id=? order by m.id asc limit 200")) {
+                    + "where m.room_id=? order by m.id desc limit 200) newest order by id asc")) {
                 query.setObject(1, member);
                 query.setLong(2, roomId);
                 try (ResultSet row = query.executeQuery()) {
@@ -206,6 +211,35 @@ final class JdbcChat {
             result.put("messages", messages);
             return result;
         } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
+    }
+
+    /** Saves how far this person has read. It never moves back, or past the newest message of the room. */
+    Map<String, Object> markRead(long roomId, String userText, long messageId, String requestId) {
+        UUID member;
+        try { member = userId(userText); }
+        catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
+        if (roomId <= 0 || messageId <= 0) return error(requestId, "Invalid message");
+        long readId;
+        try (Connection connection = connect(); PreparedStatement update = connection.prepareStatement(
+                "update public.chat_room_members set last_read_id=greatest(last_read_id,least(?,"
+                + "coalesce((select max(id) from public.messages where room_id=?),0))) "
+                + "where room_id=? and user_id=? returning last_read_id")) {
+            update.setLong(1, messageId); update.setLong(2, roomId);
+            update.setLong(3, roomId); update.setObject(4, member);
+            try (ResultSet row = update.executeQuery()) {
+                if (!row.next()) return error(requestId, "Not a room member");
+                readId = row.getLong(1);
+            }
+        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
+        Map<String, Object> event = new HashMap<>();
+        event.put("type", "CHAT_READ");
+        event.put("roomId", roomId);
+        event.put("messageId", readId);
+        event.put("memberIds", List.of(member.toString())); // Their other screens turn the dot off too.
+        events.accept(event);
+        Map<String, Object> result = reply("CHAT_READ_SAVED", requestId);
+        result.put("messageId", readId);
+        return result;
     }
 
     Map<String, Object> send(long roomId, String userText, String content, String requestId) {

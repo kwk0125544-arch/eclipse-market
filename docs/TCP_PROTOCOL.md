@@ -47,8 +47,9 @@ DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.en
 웹 서버는 HTTP 요청의 로그인 쿠키를 Supabase Auth로 확인한 다음 아래 명령에 검증된 `userId`를 넣어 Java 서버에 전달합니다.
 
 - `CHAT_OPEN`: `productId`, `userId`. Java 서버가 판매자 본인 여부를 확인하고 상품별·구매자별 1:1 방을 생성하거나 기존 방을 반환합니다.
-- `CHAT_LIST`: `userId`. 해당 사용자가 참여한 방만 반환합니다. 상품 상태 `product_status`와 거래가 있는 방인지(`has_trade`)도 함께 줍니다.
-- `CHAT_HISTORY`: `roomId`, `userId`. 방 멤버에게만 메시지 내역을 반환합니다. 메시지의 `kind`는 사용자가 보낸 `TEXT` 또는 서버가 남긴 거래 알림 `SYSTEM`입니다.
+- `CHAT_LIST`: `userId`. 해당 사용자가 참여한 방만 반환합니다. 상품 상태 `product_status`와 거래가 있는 방인지(`has_trade`), 마지막 메시지 번호(`last_message_id`), 상대가 보낸 안 읽은 메시지 수(`unread`)도 함께 줍니다.
+- `CHAT_HISTORY`: `roomId`, `userId`. 방 멤버에게만 최근 메시지 200개를 오래된 순서로 반환합니다. 메시지의 `kind`는 사용자가 보낸 `TEXT` 또는 서버가 남긴 거래 알림 `SYSTEM`입니다.
+- `CHAT_READ`: `roomId`, `userId`, `messageId`. 방 멤버가 어디까지 읽었는지 `chat_room_members.last_read_id`(`database/chat_read.sql`)에 저장합니다. 값은 뒤로 가지 않고 그 방의 마지막 메시지를 넘지 않습니다. 응답 `CHAT_READ_SAVED`. 같은 계정의 다른 화면에도 빨간 점이 꺼지도록 `CHAT_READ`를 본인에게만 보냅니다. 방이 실제로 화면에 보일 때만 읽은 것으로 처리합니다. 웹 서버 API: `POST /api/chat/rooms/:id/read`.
 - `CHAT_SEND`: `roomId`, `userId`, `content`. 멤버만 메시지를 DB에 저장할 수 있습니다. 이모티콘은 `content`에 `[EMOTICON:win]` 같은 코드로 보내고, 브라우저가 이 코드를 그림으로 표시합니다.
 
 메시지 저장 성공 후 웹 서버는 `CHAT_MESSAGE`를 방의 두 멤버가 연결한 WebSocket에만 보냅니다. 채팅방 생성은 판매자에게 `CHAT_ROOM_CREATED`로 알립니다. 일반 상품 채팅은 `PRODUCT_INQUIRY` 방을 사용하고, 낙찰 후에는 아래 자동 마감 과정에서 `PRIVATE_TRADE` 방이 만들어집니다.

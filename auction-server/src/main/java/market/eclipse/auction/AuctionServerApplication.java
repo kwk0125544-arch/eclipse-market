@@ -152,6 +152,8 @@ public final class AuctionServerApplication {
                         case "CHAT_LIST" -> PERSISTENT_CHAT.list(command.path("userId").asText(""), requestId);
                         case "CHAT_HISTORY" -> PERSISTENT_CHAT.history(command.path("roomId").asLong(),
                                 command.path("userId").asText(""), requestId);
+                        case "CHAT_READ" -> PERSISTENT_CHAT.markRead(command.path("roomId").asLong(),
+                                command.path("userId").asText(""), command.path("messageId").asLong(), requestId);
                         case "CHAT_SEND" -> command.path("content").asText("").matches("\\[EMOTICON:mole-[\\w-]+]")
                                 && !POINTS.hasMoleEmoticons(command.path("userId").asText(""))
                                 ? error("CHAT_REJECTED", requestId, "Mole emoticons locked")
