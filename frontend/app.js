@@ -344,13 +344,76 @@ function showShipping(roomId, paidProductId = null) {
   const input = (label, name, extra, value) => `<label class="field">${label}<input name="${name}" value="${escapeHtml(value || '')}" ${extra}></label>`;
   openModal(`${modalHeading(saved ? '배송지 수정' : '배송지 입력')}${saved ? '' : '<p>결제가 완료됐어요! 상품을 받을 곳을 알려 주세요.</p>'}<form id="shipping-form" class="shipping-form" data-product="${productId}" data-room="${escapeHtml(roomId)}">
     <div class="form-grid">${input('받는 분', 'recipient', 'required maxlength="40" autocomplete="name" placeholder="예) 홍길동"', saved?.recipient)}${input('연락처', 'phone', 'required type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="예) 010-1234-5678"', phoneText(saved?.phone || ''))}</div>
-    ${input('우편번호', 'postcode', 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" title="숫자 5자리" autocomplete="postal-code" placeholder="숫자 5자리"', saved?.postcode)}
+    <div class="postcode-row">${input('우편번호', 'postcode', 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" title="숫자 5자리" autocomplete="postal-code" placeholder="숫자 5자리"', saved?.postcode)}<button class="btn" type="button" data-action="find-postcode" aria-expanded="false" aria-controls="postcode-box">우편번호 검색</button></div>
+    <div id="postcode-box" class="postcode-box" hidden></div>
     ${input('주소', 'address', 'required maxlength="200" autocomplete="address-line1" placeholder="도로명 주소 또는 지번 주소"', saved?.address)}
     ${input('상세주소 (선택)', 'detail', 'maxlength="100" autocomplete="address-line2" placeholder="동·호수 등"', saved?.detail)}
     ${input('배송 요청사항 (선택)', 'request', 'maxlength="100" autocomplete="off" placeholder="예) 문 앞에 놓아 주세요"', saved?.request)}
-    <p class="note">배송지는 이 거래의 판매자와 나만 볼 수 있고, 채팅에는 주소가 표시되지 않아요. 거래 완료 전까지 수정할 수 있어요.</p>
+    <p class="note">배송지는 이 거래의 판매자와 나만 볼 수 있고, 채팅에는 주소가 표시되지 않아요. 거래 완료 전까지 수정할 수 있어요. 우편번호 검색어는 카카오로 보내지만, 이름과 연락처는 보내지 않아요.</p>
     <p class="checkout-error" role="alert"></p>
     <div class="action-row"><button class="btn" type="button" data-action="close">${saved ? '취소' : '나중에 입력'}</button><button class="btn primary" type="submit">배송지 저장</button></div></form>`);
+}
+// 우편번호 검색 (Kakao, free, no key): https://postcode.map.kakao.com/guide
+// Its script is loaded only when someone searches. It gets the search words, never the form's values.
+let postcodeScript = null;
+function loadPostcodeScript() {
+  postcodeScript ||= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const timer = setTimeout(() => fail(), 10000);
+    const fail = () => { clearTimeout(timer); script.remove(); postcodeScript = null; reject(new Error('Postcode search unavailable')); };
+    script.src = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+    script.onerror = fail;
+    script.onload = () => { if (!window.kakao?.Postcode) return fail(); clearTimeout(timer); resolve(); };
+    document.head.append(script);
+  });
+  return postcodeScript;
+}
+function closePostcode(form) {
+  const box = form.querySelector('#postcode-box');
+  const button = form.querySelector('[data-action="find-postcode"]');
+  box.hidden = true;
+  box.replaceChildren();
+  button.textContent = '우편번호 검색';
+  button.setAttribute('aria-expanded', 'false');
+}
+async function findPostcode(button) {
+  const form = button.form;
+  const box = form.querySelector('#postcode-box');
+  const error = form.querySelector('[role="alert"]');
+  if (!box.hidden) { closePostcode(form); return; }
+  button.disabled = true;
+  button.textContent = '불러오는 중…';
+  error.textContent = '';
+  try {
+    await loadPostcodeScript();
+    if (!form.isConnected) return;
+    box.hidden = false;
+    button.textContent = '검색 닫기';
+    button.setAttribute('aria-expanded', 'true');
+    new window.kakao.Postcode({
+      width: '100%', height: '100%', minWidth: 240,
+      submitMode: false, // Searching must not add steps to the browser's back button.
+      oncomplete: data => {
+        if (form.isConnected) { fillAddress(form, data); closePostcode(form); form.elements.detail.focus(); }
+      }
+    }).embed(box, { autoClose: false }); // closePostcode removes it.
+  } catch {
+    if (!form.isConnected) return;
+    closePostcode(form);
+    error.textContent = '우편번호 검색을 불러오지 못했어요. 우편번호와 주소를 직접 입력해 주세요.';
+  } finally { button.disabled = false; }
+}
+function fillAddress(form, data) {
+  const road = data.userSelectedType === 'R';
+  let address = (road ? data.roadAddress : data.jibunAddress) || data.address;
+  if (road) { // 도로명 주소 is written with the 동 and the apartment name: (삼선동2가, OO아파트)
+    const extra = [/[동로가]$/.test(data.bname) && data.bname, data.apartment === 'Y' && data.buildingName].filter(Boolean).join(', ');
+    if (extra) address += ` (${extra})`;
+  }
+  const { postcode, address: field, detail } = form.elements;
+  if (postcode.value !== data.zonecode || field.value !== address) detail.value = ''; // The old 동·호수 belongs to the old address.
+  postcode.value = data.zonecode;
+  field.value = address;
 }
 async function saveShipping(form) {
   const button = form.querySelector('[type="submit"]');
@@ -1352,6 +1415,7 @@ document.addEventListener('click',event=>{
   if(action==='buy') showCheckout(id);
   if(action==='pay-trade') showTradeCheckout(id);
   if(action==='shipping') showShipping(id);
+  if(action==='find-postcode') void findPostcode(button);
   if(action==='chat') goChat(id);
   if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 바로구매로 결제하거나 판매자와 채팅해 보세요.</li><li>경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.</li><li>입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.</li><li>결제한 뒤에는 배송지를 입력해 주세요. 판매자와 나만 볼 수 있어요.</li><li>결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.</li></ol><p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
 });

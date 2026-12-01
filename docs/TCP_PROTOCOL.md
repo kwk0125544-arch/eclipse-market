@@ -128,6 +128,7 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - `SHIPPING_SAVE`: `requestId`, `userId`, `productId`, `recipient`(40자 이하), `phone`(0으로 시작하는 숫자 9~12자리, 공백과 `-`는 빼고 저장), `postcode`(숫자 5자리), `address`(200자 이하), `detail`, `request`(선택, 각각 100자 이하). 응답 `SHIPPING_SAVED`. 웹 서버 API: `PUT /api/trades/:productId/shipping`.
 - Java 서버가 거래 행을 `FOR UPDATE`로 잠그고 구매자 본인인지, 결제했는지, 거래가 진행 중인지 확인합니다. 결제와 거래 완료도 같은 행을 잠그므로 거래 완료 후에는 배송지를 바꿀 수 없습니다. 같은 내용을 다시 저장하면 알림을 또 보내지 않습니다.
 - 거절 `SHIPPING_REJECTED`: `Invalid address`, `Address before payment`, `Not the buyer`, `Trade closed`, `No trade`.
+- **우편번호 검색:** 배송지 입력창에서 [카카오 우편번호 서비스](https://postcode.map.kakao.com/guide)를 씁니다(무료, API 키 없음, 인터넷 필요). 검색 버튼을 누를 때만 스크립트를 불러오고, 고른 주소는 입력칸에만 넣습니다. 검색어는 카카오로 가지만 이름과 연락처는 보내지 않습니다. 불러오지 못하면 직접 입력할 수 있습니다. Java 서버와 DB는 검색에 쓰지 않습니다.
 - **개인정보 보호:** 배송지는 `TRADE_INFO`로만, 그 거래의 구매자와 판매자에게만, 거래 완료 전까지만 돌려줍니다(웹 응답은 `Cache-Control: no-store`). 채팅방 알림(`SYSTEM`), 알림함(`SHIPPING`, 판매자에게만), 이벤트에는 입력하거나 변경했다는 사실만 있고 주소는 없습니다. 브라우저 저장소와 서버 로그에도 남기지 않습니다. 거래가 완료되면 화면에서만 숨기며, DB에는 남아 있습니다. 브라우저는 이 표를 직접 읽을 수 없습니다(RLS, 권한 없음).
 
 

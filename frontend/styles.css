@@ -111,3 +111,7 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .shipping-info{display:grid;grid-template-columns:70px 1fr;gap:14px;margin:20px 0 0;font-size:13px}
 .shipping-info dt{color:#93939a}.shipping-info dd{margin:0;color:var(--ink);line-height:1.6;overflow-wrap:anywhere}
 @media(max-width:760px){.trade-bar:has(.trade-buttons){flex-wrap:wrap}.trade-bar:has(.trade-buttons) p,.trade-buttons{width:100%}.trade-buttons .btn{flex:1}}
+/* 우편번호 검색 */
+.postcode-row{display:flex;gap:8px;align-items:flex-end;margin-bottom:14px}.shipping-form .postcode-row .field{flex:1;margin-bottom:0}
+.postcode-row .btn{flex-shrink:0;align-self:stretch;margin-top:26px;min-height:0;padding:0 16px;font-size:12px}
+.postcode-box{height:420px;margin-bottom:14px;border:1px solid var(--line);border-radius:8px;overflow:hidden}.postcode-box[hidden]{display:none}
