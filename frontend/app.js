@@ -178,6 +178,7 @@ function openModal(content) {
   dialog.classList.remove('compact');
   document.querySelector('#modal-content').innerHTML = `<div class="modal-body">${content}</div>`;
   if (!dialog.open) dialog.showModal();
+  dialog.focus(); // Otherwise the browser selects the X button and draws a box around it.
 }
 const modalHeading = title => `<div class="modal-heading"><h2>${title}</h2><button data-action="close" aria-label="닫기">${icon('close')}</button></div>`;
 

@@ -115,3 +115,6 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .postcode-row{display:flex;gap:8px;align-items:flex-end;margin-bottom:14px}.shipping-form .postcode-row .field{flex:1;margin-bottom:0}
 .postcode-row .btn{flex-shrink:0;align-self:stretch;margin-top:26px;min-height:0;padding:0 16px;font-size:12px}
 .postcode-box{height:420px;margin-bottom:14px;border:1px solid var(--line);border-radius:8px;overflow:hidden}.postcode-box[hidden]{display:none}
+/* No red box on a popup's X button; choosing it with the Tab key shows a grey background instead. */
+dialog:focus,.modal-heading button:focus,.modal-heading button:focus-visible{outline:none}
+.modal-heading button:focus-visible{background:#efeff1;border-radius:6px}
