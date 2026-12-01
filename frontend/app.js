@@ -242,11 +242,45 @@ async function loadMyActivity(userId) {
   } catch { /* The shop still shows the user's current listings. */ }
 }
 
+// 안 읽은 채팅. The server counts the other person's messages after the last one this account read.
+// The header dot is on only while some room has unread messages.
+let chatChanges = 0; // Goes up when a message arrives or a room is read, so an older room list is not used.
+function showChatDot() {
+  const unread = signedInUser ? state.chats.reduce((sum, chat) => sum + (chat.unread || 0), 0) : 0;
+  const dot = document.querySelector('#chat-count');
+  dot.style.display = unread ? 'block' : 'none';
+  dot.parentElement.setAttribute('aria-label', unread ? `채팅, 안 읽은 메시지 ${unread}개` : '채팅');
+}
+// The room whose messages are really on screen (not the list on a phone, not a hidden tab).
+function shownRoomId() {
+  if (route()[0] !== 'chat' || document.hidden || !document.querySelector('#messages')?.getClientRects().length) return null;
+  return document.querySelector('#chat-form')?.dataset.id || null;
+}
+function markRoomRead(room) {
+  if (!signedInUser || !room?.unread || !state.chats.includes(room) || shownRoomId() !== room.id) return;
+  const newest = Math.max(0, ...room.messages.map(message => Number(message.id) || 0));
+  if (!newest || newest < (room.lastId || 0)) return; // The new messages are not on screen yet.
+  const count = room.unread;
+  room.unread = 0;
+  chatChanges += 1;
+  save(); showChatDot();
+  document.querySelector(`[data-unread="${room.id}"]`)?.remove();
+  fetch(`/api/chat/rooms/${room.databaseId}/read`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId: newest })
+  }).then(response => { if (!response.ok) throw new Error('read failed'); })
+    .catch(() => { room.unread += count; save(); showChatDot(); }); // Opening the room again retries.
+}
 async function loadRemoteChats() {
   try {
-    const response = await fetch('/api/chat/rooms');
-    if (!response.ok) return;
-    const { rooms } = await response.json();
+    const userId = signedInUser?.id;
+    let rooms, started, tries = 0;
+    do {
+      started = chatChanges;
+      const response = await fetch('/api/chat/rooms');
+      if (!response.ok) return;
+      ({ rooms } = await response.json());
+      if (signedInUser?.id !== userId) return;
+    } while (started !== chatChanges && ++tries < 3);
     const remote = rooms.map(row => ({
       id: `server-room-${row.id}`, databaseId: Number(row.id), remote: true,
       productId: `db-${row.product_id}`, otherName: row.other_name,
@@ -254,12 +288,13 @@ async function loadRemoteChats() {
       status: String(row.product_status || 'OPEN').toLowerCase(), hasTrade: Boolean(row.has_trade),
       image: row.image_url || 'assets/placeholder.svg',
       messages: state.chats.find(chat => chat.id === `server-room-${row.id}`)?.messages || [],
-      lastMessage: row.last_message || ''
+      lastMessage: row.last_message || '', lastId: Number(row.last_message_id) || 0, unread: Number(row.unread) || 0
     }));
     state.chats = remote;
     save();
+    showChatDot();
     if (route()[0] === 'chat') render();
-    const active = remote.find(chat => chat.id === route()[1]);
+    const active = remote.find(chat => chat.id === (route()[1] || shownRoomId()));
     if (active) await loadRemoteMessages(active);
   } catch { /* The last chats stay on screen while the server is offline. */ }
 }
@@ -530,8 +565,15 @@ function addRemoteMessage(message) {
     else room.messages.push(saved);
   }
   room.lastMessage = message.content;
+  if (Number(message.id) > (room.lastId || 0)) {
+    room.lastId = Number(message.id);
+    chatChanges += 1;
+    if (signedInUser && message.sender_id !== signedInUser.id) room.unread = (room.unread || 0) + 1;
+  }
   save();
+  showChatDot();
   if (route()[0] === 'chat') render();
+  markRoomRead(room);
   return true;
 }
 
@@ -546,7 +588,8 @@ async function loadRemoteMessages(room) {
       text: '거래가 확정되어 판매자와 구매자 전용 거래 채팅방이 열렸어요.', time: room.messages[0]?.time || Date.now() });
     room.messages.push(...unsent.filter(message => !room.messages.some(saved => saved.id && saved.id === message.serverId)));
     save();
-    if (route()[1] === room.id) render();
+    if (route()[0] === 'chat' && document.querySelector('#chat-form')?.dataset.id === room.id) render();
+    markRoomRead(room);
   } catch { toast('대화 내용을 불러올 수 없어요.'); }
 }
 
@@ -885,7 +928,7 @@ function renderChat(id) {
   app.classList.add('chat-page');
   app.innerHTML = `<section class="chat-shell ${room?'has-room':''}"><aside class="chat-sidebar"><h1>채팅</h1><p>취향이 이어지는 대화</p>${chats.length?chats.map(chat=>{
     const item=getProduct(chat.productId);const last=chat.messages.at(-1);
-    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.otherName)}</b><p>${escapeHtml(emoticonPreview(last?.text || chat.lastMessage || '대화를 시작해 보세요.'))}</p></div></a>`;
+    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.otherName)}</b><p>${escapeHtml(emoticonPreview(last?.text || chat.lastMessage || '대화를 시작해 보세요.'))}</p></div>${chat.unread?`<span class="unread-count" data-unread="${chat.id}" aria-label="안 읽은 메시지 ${chat.unread}개">${chat.unread>99?'99+':chat.unread}</span>`:''}</a>`;
   }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
   <div class="chat-content">${desktopRoom?`<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a><span class="avatar">${escapeHtml(desktopRoom.otherName.slice(0,1))}</span><div><h2>${escapeHtml(desktopRoom.otherName)}</h2><small>${desktopRoom.hasTrade?'거래 전용 대화방':'상품 문의'}</small></div></div>
   <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${{sold:'판매완료',cancelled:'판매 중지',expired:'경매 종료'}[product.status]||'판매 중'} ›</span></a><div class="trade-bar" id="trade-bar">${tradeBar(desktopRoom)}</div>
@@ -1082,7 +1125,13 @@ function render() {
   const nav=page==='points'?'points':page==='event'?'event':page==='auction'?'auction':page==='market'?'sale':'all';
   document.querySelectorAll('[data-nav]').forEach(link=>link.classList.toggle('active',link.dataset.nav===nav));
   document.querySelectorAll('.mobile-nav a').forEach(link=>link.classList.toggle('active',link.hash===`#/${page||''}`));
-  document.querySelector('#chat-count').style.display=signedInUser && state.chats.length?'block':'none';
+  showChatDot();
+  showAuctionDot();
+}
+// 실시간 경매 menu: the red dot means an auction is open right now.
+function showAuctionDot() {
+  document.querySelector('#auction-dot').hidden = !state.products.some(product =>
+    product.type === 'auction' && product.status === 'open' && product.endsAt > Date.now());
 }
 function placeBid(id,amount) {
   const product=getProduct(id);
@@ -1157,6 +1206,13 @@ function connectLiveBids() {
       const event = JSON.parse(message.data);
       if (event.type === 'BID_ACCEPTED') applyBidEvent(event);
       if (event.type === 'CHAT_ROOM_CREATED') void loadRemoteChats();
+      if (event.type === 'CHAT_READ') { // Read on another screen of this account.
+        const room = state.chats.find(chat => chat.databaseId === Number(event.roomId));
+        if (room?.unread && Number(event.messageId) >= (room.lastId || 0)) {
+          room.unread = 0; chatChanges += 1; save(); showChatDot();
+          document.querySelector(`[data-unread="${room.id}"]`)?.remove();
+        } else if (room?.unread) void loadRemoteChats();
+      }
       if (event.type === 'VIEW_COUNT') {
         const product = state.products.find(item => item.remote && item.databaseId === Number(event.productId));
         if (product) { product.views = Number(event.count); showViews(product); }
@@ -1503,7 +1559,10 @@ async function syncAccount() {
 }
 window.addEventListener('focus', () => { void syncAccount(); });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) void syncAccount();
+  if (document.hidden) return;
+  void syncAccount();
+  const room = state.chats.find(chat => chat.id === shownRoomId());
+  if (room?.unread) void loadRemoteMessages(room); // Coming back to an open room reads it.
 });
 document.querySelectorAll('[data-icon]').forEach(element=>element.innerHTML=icon(element.dataset.icon));
 document.querySelector('#search-icon').innerHTML=icon('search');
@@ -1516,6 +1575,7 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     }).catch(() => {});
 }
 setInterval(()=>{
+  showAuctionDot();
   document.querySelectorAll('[data-timer]').forEach(element=>{
     const product=getProduct(element.dataset.timer);if(product)element.textContent=remaining(product);
   });

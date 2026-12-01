@@ -118,3 +118,9 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 /* No red box on a popup's X button; choosing it with the Tab key shows a grey background instead. */
 dialog:focus,.modal-heading button:focus,.modal-heading button:focus-visible{outline:none}
 .modal-heading button:focus-visible{background:#efeff1;border-radius:6px}
+/* Icons sit exactly level with their labels: without this, the line height under an icon pushes it up. */
+[data-icon]{display:flex}
+.empty .btn svg{width:18px;height:18px;margin:0;color:inherit}
+.live-dot[hidden]{display:none}
+.chat-item{align-items:center}
+.unread-count{flex-shrink:0;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}

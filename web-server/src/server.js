@@ -742,6 +742,16 @@ app.get('/api/chat/rooms/:id/messages', async (request, response) => {
   }
 });
 
+app.post('/api/chat/rooms/:id/read', async (request, response) => {
+  const user = await signedInUser(request, response);
+  if (!user) return;
+  const roomId = Number(request.params.id);
+  const messageId = Number(request.body?.messageId);
+  if (!Number.isSafeInteger(roomId) || roomId <= 0 || !Number.isSafeInteger(messageId) || messageId <= 0) return response.sendStatus(400);
+  return tradeCommand(response, { type: 'CHAT_READ', roomId, messageId, userId: user.id }, 'CHAT_READ_SAVED',
+    result => ({ messageId: result.messageId }));
+});
+
 app.post('/api/chat/rooms/:id/messages', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -901,6 +911,9 @@ function routeAuctionEvent(event) {
     // Retry the cookie-based account lookup at delivery time when the first
     // WebSocket lookup was still in progress. Only room members receive it.
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_MESSAGE', message: event.message }));
+  }
+  if (event.type === 'CHAT_READ') { // Only the reader's own screens.
+    void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_READ', roomId: event.roomId, messageId: event.messageId }));
   }
   if (event.type === 'CHAT_ROOM_CREATED') {
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_ROOM_CREATED', roomId: event.roomId }));
