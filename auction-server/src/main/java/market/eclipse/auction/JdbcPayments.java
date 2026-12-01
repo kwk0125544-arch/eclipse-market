@@ -233,15 +233,14 @@ final class JdbcPayments {
             if (pay.executeUpdate() != 1) throw new SQLException("Trade missing");
         }
         List<String> members = List.of(seller.toString(), buyer.toString());
-        Map<String, Object> message = event("CHAT_MESSAGE", productId);
-        message.put("message", JdbcChat.systemMessage(connection, roomId, buyer,
-                "💳 " + JdbcNotifications.won(price) + " " + notice + "! (" + METHODS.get(method) + ")\n"
-                + "구매자는 위쪽에서 배송지를 입력하고, 상품을 받은 뒤 '거래 완료'를 눌러 주세요.\n"
-                + "판매자는 배송지를 확인하고 상품을 보내 주세요."));
-        message.put("memberIds", members);
+        String first = "💳 " + JdbcNotifications.won(price) + " " + notice + "! (" + METHODS.get(method) + ")\n";
+        List<Map<String, Object>> after = new ArrayList<>(JdbcChat.systemNotice(connection, roomId, seller, buyer,
+                first + "위쪽에서 배송지를 입력하고, 물건을 받은 뒤 '거래 완료'를 눌러 주세요.",
+                first + "구매자가 배송지를 입력하면 확인하고 상품을 보내 주세요."));
         Map<String, Object> trade = event("TRADE_UPDATED", productId);
         trade.put("memberIds", members);
-        return List.of(message, trade);
+        after.add(trade);
+        return after;
     }
 
     /** After the commit: sends the live events, saves both notifications and returns the reply. */

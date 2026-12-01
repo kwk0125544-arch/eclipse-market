@@ -140,14 +140,12 @@ final class JdbcShipping {
                 }
                 String what = before == null ? "입력" : "변경";
                 List<String> members = List.of(seller.toString(), buyer.toString());
-                Map<String, Object> message = new HashMap<>();
-                message.put("type", "CHAT_MESSAGE");
-                message.put("message", JdbcChat.systemMessage(connection, roomId, buyer,
-                        "📦 구매자가 배송지를 " + what + "했어요.\n판매자는 위쪽의 '배송지 보기'에서 확인해 주세요."));
-                message.put("memberIds", members);
+                List<Map<String, Object>> notices = JdbcChat.systemNotice(connection, roomId, seller, buyer,
+                        "📦 배송지를 " + what + "했어요.\n물건을 받은 뒤 위쪽의 '거래 완료'를 눌러 주세요.",
+                        "📦 구매자가 배송지를 " + what + "했어요.\n위쪽의 '배송지 보기'에서 확인하고 상품을 보내 주세요.");
                 connection.commit();
 
-                events.accept(message);
+                notices.forEach(events);
                 Map<String, Object> trade = new HashMap<>();
                 trade.put("type", "TRADE_UPDATED");
                 trade.put("productId", productId);

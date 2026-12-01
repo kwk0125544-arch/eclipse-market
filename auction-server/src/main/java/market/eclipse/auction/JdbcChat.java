@@ -110,15 +110,32 @@ final class JdbcChat {
         return roomId;
     }
 
-    /** Saves a trade notice in the caller's transaction. People can only send TEXT, so it cannot be faked. */
-    static Map<String, Object> systemMessage(Connection connection, long roomId, UUID cause, String content)
-            throws SQLException {
+    /**
+     * Saves one trade notice in the caller's transaction, worded for each person, and returns the two
+     * events to send after the commit. Each event goes to one person and holds only their own text.
+     * People can only send TEXT, so a notice cannot be faked.
+     */
+    static List<Map<String, Object>> systemNotice(Connection connection, long roomId, UUID seller, UUID buyer,
+                                                  String buyerText, String sellerText) throws SQLException {
+        Map<String, Object> forBuyer;
         try (PreparedStatement insert = connection.prepareStatement(
-                "insert into public.messages(room_id,sender_id,content,kind) values(?,?,?,'SYSTEM') "
+                "insert into public.messages(room_id,sender_id,content,seller_content,kind) values(?,?,?,?,'SYSTEM') "
                 + "returning id,room_id,sender_id,content,kind,created_at")) {
-            insert.setLong(1, roomId); insert.setObject(2, cause); insert.setString(3, content);
-            try (ResultSet row = insert.executeQuery()) { row.next(); return message(row); }
+            insert.setLong(1, roomId); insert.setObject(2, buyer);
+            insert.setString(3, buyerText); insert.setString(4, sellerText);
+            try (ResultSet row = insert.executeQuery()) { row.next(); forBuyer = message(row); }
         }
+        Map<String, Object> forSeller = new HashMap<>(forBuyer);
+        forSeller.put("content", sellerText);
+        return List.of(noticeEvent(forBuyer, buyer), noticeEvent(forSeller, seller));
+    }
+
+    private static Map<String, Object> noticeEvent(Map<String, Object> message, UUID reader) {
+        Map<String, Object> event = new HashMap<>();
+        event.put("type", "CHAT_MESSAGE");
+        event.put("message", message);
+        event.put("memberIds", List.of(reader.toString()));
+        return event;
     }
 
     Map<String, Object> list(String userText, String requestId) {
@@ -134,7 +151,8 @@ final class JdbcChat {
                 + "join public.products p on p.id=r.product_id "
                 + "join public.chat_room_members other on other.room_id=r.id and other.user_id<>? "
                 + "left join public.profiles profile on profile.id=other.user_id "
-                + "left join lateral (select content,created_at from public.messages "
+                + "left join lateral (select case when p.seller_id=mine.user_id then coalesce(seller_content,content) "
+                + "else content end as content,created_at from public.messages "
                 + "where room_id=r.id order by id desc limit 1) last on true "
                 + "where mine.user_id=? order by coalesce(last.created_at,r.created_at) desc";
         try (Connection connection = connect(); PreparedStatement query = connection.prepareStatement(sql)) {
@@ -174,9 +192,12 @@ final class JdbcChat {
             if (!isMember(connection, roomId, member)) return error(requestId, "Not a room member");
             List<Map<String, Object>> messages = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
-                    "select id,sender_id,content,kind,created_at from public.messages "
-                    + "where room_id=? order by id asc limit 200")) {
-                query.setLong(1, roomId);
+                    "select m.id,m.sender_id,case when p.seller_id=? then coalesce(m.seller_content,m.content) "
+                    + "else m.content end as content,m.kind,m.created_at from public.messages m "
+                    + "join public.chat_rooms r on r.id=m.room_id join public.products p on p.id=r.product_id "
+                    + "where m.room_id=? order by m.id asc limit 200")) {
+                query.setObject(1, member);
+                query.setLong(2, roomId);
                 try (ResultSet row = query.executeQuery()) {
                     while (row.next()) messages.add(message(row));
                 }
