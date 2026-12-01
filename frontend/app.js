@@ -350,7 +350,7 @@ function showShipping(roomId, paidProductId = null) {
     ${input('주소', 'address', 'required maxlength="200" autocomplete="address-line1" placeholder="도로명 주소 또는 지번 주소"', saved?.address)}
     ${input('상세주소 (선택)', 'detail', 'maxlength="100" autocomplete="address-line2" placeholder="동·호수 등"', saved?.detail)}
     ${input('배송 요청사항 (선택)', 'request', 'maxlength="100" autocomplete="off" placeholder="예) 문 앞에 놓아 주세요"', saved?.request)}
-    <p class="note">배송지는 이 거래의 판매자와 나만 볼 수 있고, 채팅에는 주소가 표시되지 않아요. 거래 완료 전까지 수정할 수 있어요.</p>
+    <p class="note">배송지는 이 거래의 판매자와 나만 볼 수 있고, 채팅에는 주소가 표시되지 않아요.<br>거래 완료 전까지 수정할 수 있어요.</p>
     <p class="checkout-error" role="alert"></p>
     <div class="action-row"><button class="btn" type="button" data-action="close">${saved ? '취소' : '나중에 입력'}</button><button class="btn primary" type="submit">배송지 저장</button></div></form>`);
 }
