@@ -207,6 +207,10 @@ function setAccount(user) {
   button.textContent = user ? '계정' : '로그인';
   button.dataset.action = user ? 'auth-account' : 'auth-login';
   void loadRemoteProducts().catch(() => {});
+  if (changedUser) { // The last account's alerts must not stay, even if loading the new ones fails.
+    alerts = { items: [], unread: 0 };
+    showAlertBadge();
+  }
   void loadAlerts();
   if (changedUser) {
     remoteLikes = new Set();
@@ -220,7 +224,7 @@ function setAccount(user) {
       document.querySelector('#modal-content').innerHTML = '';
     }
     save();
-    if (['chat', 'likes'].includes(route()[0])) render();
+    if (['chat', 'likes', 'notifications'].includes(route()[0])) render();
   }
   if (user) {
     void loadRemoteChats();
@@ -504,18 +508,21 @@ async function loadSellerReviews(product) {
 // 알림함: saved notifications (outbid, ending, won, sold, trade done, review).
 let alerts = { items: [], unread: 0 };
 const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳', SHIPPING: '📦', SHIPPING_EDITED: '✏️' };
+// The bell is always there, like 채팅 and 내 상점; signed out, its page asks the person to log in.
 function showAlertBadge() {
-  const link = document.querySelector('#alert-link'), count = document.querySelector('#alert-count');
-  link.hidden = !signedInUser;
+  const count = document.querySelector('#alert-count');
   count.hidden = !alerts.unread;
   count.textContent = alerts.unread > 99 ? '99+' : alerts.unread;
 }
 async function loadAlerts() {
   if (!signedInUser) { alerts = { items: [], unread: 0 }; showAlertBadge(); return; }
   try {
+    const userId = signedInUser.id;
     const response = await fetch('/api/notifications');
     if (!response.ok) return;
-    alerts = await response.json();
+    const loaded = await response.json();
+    if (signedInUser?.id !== userId) return;
+    alerts = loaded;
     showAlertBadge();
     if (route()[0] === 'notifications') render();
   } catch { /* Kept as it was. */ }
