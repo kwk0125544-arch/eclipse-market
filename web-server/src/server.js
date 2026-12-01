@@ -526,7 +526,8 @@ app.put('/api/trades/:productId/shipping', async (request, response) => {
     if (typeof value !== 'string' || value.length > 300) return response.status(400).json({ error: tradeMessages['Invalid address'] });
     address[field] = value;
   }
-  return tradeCommand(response, { ...address, type: 'SHIPPING_SAVE', userId: user.id, productId }, 'SHIPPING_SAVED');
+  return tradeCommand(response, { ...address, type: 'SHIPPING_SAVE', userId: user.id, productId }, 'SHIPPING_SAVED',
+    ({ result }) => ({ result }));
 });
 app.post('/api/trades/:productId/review', async (request, response) => {
   const user = await signedInUser(request, response);

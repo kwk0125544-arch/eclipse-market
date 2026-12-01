@@ -438,7 +438,8 @@ async function saveShipping(form) {
       return;
     }
     if (form.isConnected) dialog.close();
-    toast('배송지를 저장했어요. 판매자에게도 알렸어요.');
+    toast(result.result === 'SAME' ? '바뀐 내용이 없어요.'
+      : result.result === 'EDITED' ? '배송지를 수정했어요. 판매자에게도 알렸어요.' : '배송지를 저장했어요. 판매자에게도 알렸어요.');
     const room = state.chats.find(chat => chat.id === form.dataset.room);
     if (room) reloadTrade(room.databaseId);
   } catch { error.textContent = '서버에 연결할 수 없어요. 다시 시도해 주세요.'; }
@@ -467,7 +468,7 @@ async function loadSellerReviews(product) {
 }
 // 알림함: saved notifications (outbid, ending, won, sold, trade done, review).
 let alerts = { items: [], unread: 0 };
-const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳', SHIPPING: '📦' };
+const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳', SHIPPING: '📦', SHIPPING_EDITED: '✏️' };
 function showAlertBadge() {
   const link = document.querySelector('#alert-link'), count = document.querySelector('#alert-count');
   link.hidden = !signedInUser;
@@ -1193,7 +1194,7 @@ function connectLiveBids() {
         alerts.items.unshift(event.notification); alerts.items = alerts.items.slice(0, 30);
         alerts.unread += 1; showAlertBadge();
         // These have no other toast of their own (outbid, ending, won and sold already show one).
-        if (['SOLD_TO_YOU', 'TRADE_DONE', 'REVIEW', 'EXPIRED', 'SALE_PAID', 'SHIPPING'].includes(event.notification.kind)) toast(event.notification.message);
+        if (['SOLD_TO_YOU', 'TRADE_DONE', 'REVIEW', 'EXPIRED', 'SALE_PAID', 'SHIPPING', 'SHIPPING_EDITED'].includes(event.notification.kind)) toast(event.notification.message);
         if (route()[0] === 'notifications') render();
       }
       if (event.type === 'TRADE_UPDATED') {

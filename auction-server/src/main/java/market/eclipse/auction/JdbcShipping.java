@@ -65,6 +65,13 @@ final class JdbcShipping {
         return result;
     }
 
+    /** result: ENTERED or EDITED (the seller was told), or SAME (nothing changed, so nobody was). */
+    private static Map<String, Object> saved(String requestId, String result) {
+        Map<String, Object> saved = reply("SHIPPING_SAVED", requestId);
+        saved.put("result", result);
+        return saved;
+    }
+
     /** The saved address of a trade, or null. The caller has checked that the reader may see it. */
     static Address find(Connection connection, long transactionId) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement(
@@ -126,7 +133,7 @@ final class JdbcShipping {
                 if (!paid) { connection.rollback(); return reject(requestId, "Address before payment"); }
 
                 Address before = find(connection, transactionId);
-                if (address.equals(before)) { connection.rollback(); return reply("SHIPPING_SAVED", requestId); }
+                if (address.equals(before)) { connection.rollback(); return saved(requestId, "SAME"); }
                 try (PreparedStatement upsert = connection.prepareStatement(
                         "insert into public.shipping_addresses(transaction_id, recipient, phone, postcode, address, detail, request) "
                         + "values (?, ?, ?, ?, ?, ?, ?) on conflict (transaction_id) do update set recipient = excluded.recipient, "
@@ -138,11 +145,13 @@ final class JdbcShipping {
                     upsert.setString(6, address.detail()); upsert.setString(7, address.request());
                     upsert.executeUpdate();
                 }
-                String what = before == null ? "입력" : "변경";
+                boolean first = before == null; // Entering and editing send different messages and notifications.
                 List<String> members = List.of(seller.toString(), buyer.toString());
                 List<Map<String, Object>> notices = JdbcChat.systemNotice(connection, roomId, seller, buyer,
-                        "📦 배송지를 " + what + "했어요.\n물건을 받은 뒤 위쪽의 '거래 완료'를 눌러 주세요.",
-                        "📦 구매자가 배송지를 " + what + "했어요.\n위쪽의 '배송지 보기'에서 확인하고 상품을 보내 주세요.");
+                        (first ? "📦 배송지를 입력했어요." : "✏️ 배송지를 수정했어요.")
+                                + "\n물건을 받은 뒤 위쪽의 '거래 완료'를 눌러 주세요.",
+                        first ? "📦 구매자가 배송지를 입력했어요.\n위쪽의 '배송지 보기'에서 확인하고 상품을 보내 주세요."
+                                : "✏️ 구매자가 배송지를 수정했어요.\n상품을 보내기 전에 위쪽의 '배송지 보기'에서 바뀐 배송지를 다시 확인해 주세요.");
                 connection.commit();
 
                 notices.forEach(events);
@@ -151,9 +160,11 @@ final class JdbcShipping {
                 trade.put("productId", productId);
                 trade.put("memberIds", members);
                 events.accept(trade);
-                JdbcNotifications.aboutProduct(seller, "SHIPPING", productId, "{title} 구매자가 배송지를 " + what
-                        + "했어요. 채팅방에서 확인해 주세요.", "#/chat/server-room-" + roomId);
-                return reply("SHIPPING_SAVED", requestId);
+                JdbcNotifications.aboutProduct(seller, first ? "SHIPPING" : "SHIPPING_EDITED", productId,
+                        first ? "{title} 구매자가 배송지를 입력했어요. 채팅방에서 확인해 주세요."
+                                : "{title} 구매자가 배송지를 수정했어요. 상품을 보내기 전에 바뀐 배송지를 다시 확인해 주세요.",
+                        "#/chat/server-room-" + roomId);
+                return saved(requestId, first ? "ENTERED" : "EDITED");
             } catch (SQLException failure) {
                 connection.rollback();
                 return reject(requestId, "Address could not be saved");
