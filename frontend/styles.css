@@ -106,7 +106,7 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .system-message{white-space:pre-line}
 .paid-mark{color:var(--red);margin-right:4px}
 /* 배송지 */
-.trade-buttons{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;flex-shrink:0}
+.trade-buttons{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;flex-shrink:0}.trade-buttons .btn:disabled{background:#e9e9eb;border-color:#e0e0e3;color:#9a9aa1;opacity:1}
 .shipping-form{margin-top:20px}.shipping-form .field{margin-bottom:14px}.shipping-form .field input{width:100%}
 .shipping-info{display:grid;grid-template-columns:70px 1fr;gap:14px;margin:20px 0 0;font-size:13px}
 .shipping-info dt{color:#93939a}.shipping-info dd{margin:0;color:var(--ink);line-height:1.6;overflow-wrap:anywhere}

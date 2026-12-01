@@ -299,7 +299,7 @@ function tradeBar(room) {
   const paid = trade.paidBy ? `<b class="paid-mark">결제 완료 ${money(trade.price)}원</b> ` : '';
   if (trade.canShip) {
     const shipButton = label => `<button class="btn ${trade.shipping ? '' : 'primary'}" data-action="shipping" data-id="${room.id}">${label}</button>`;
-    if (trade.isBuyer) return `<p>${paid}${trade.shipping ? '물건을 받은 뒤 거래 완료를 눌러 주세요.' : '상품을 받을 배송지를 입력해 주세요.'}</p><div class="trade-buttons">${shipButton(trade.shipping ? '배송지 수정' : '배송지 입력')}<button class="btn ${trade.shipping ? 'primary' : ''}" data-action="complete-trade" data-product="${product}" data-room="${room.databaseId}">거래 완료</button></div>`;
+    if (trade.isBuyer) return `<p>${paid}${trade.shipping ? '물건을 받은 뒤 거래 완료를 눌러 주세요.' : '배송지를 저장하면 거래 완료를 누를 수 있어요.'}</p><div class="trade-buttons">${shipButton(trade.shipping ? '배송지 수정' : '배송지 입력')}<button class="btn ${trade.shipping ? 'primary' : ''}" data-action="complete-trade" data-product="${product}" data-room="${room.databaseId}" ${trade.shipping ? '' : 'disabled'}>거래 완료</button></div>`;
     return trade.shipping
       ? `<p>${paid}배송지를 확인하고 상품을 보내 주세요.</p><button class="btn primary" data-action="shipping" data-id="${room.id}">배송지 보기</button>`
       : `<p>${paid}구매자가 배송지를 입력하면 여기에서 볼 수 있어요.</p>`;

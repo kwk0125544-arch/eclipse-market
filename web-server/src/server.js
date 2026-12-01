@@ -467,6 +467,7 @@ const tradeMessages = {
   'Address before payment': '결제한 뒤에 배송지를 입력할 수 있어요.',
   'Invalid address': '받는 분, 연락처, 우편번호, 주소를 다시 확인해 주세요.',
   'Trade closed': '이미 끝난 거래라 배송지를 바꿀 수 없어요.',
+  'No address': '배송지를 저장한 뒤에 거래 완료를 누를 수 있어요.',
   'Not paid': '낙찰 상품은 결제한 뒤에 거래 완료를 누를 수 있어요.',
   'Not completed': '거래 완료를 누른 뒤에 후기를 쓸 수 있어요.',
   'Already reviewed': '이미 후기를 남겼어요.',

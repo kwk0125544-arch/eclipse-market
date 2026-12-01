@@ -170,7 +170,7 @@ Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 
 
 - 거래는 경매 낙찰이나 결제(`PURCHASE`) 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어질 수도 있습니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
 - `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`, 낙찰자의 결제가 필요한지 나타내는 `needsPayment`, 배송지를 입력할 수 있는 거래인지 나타내는 `canShip`, 저장된 배송지 `shipping`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
-- `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 경매 상품은 결제한 뒤에만 누를 수 있고(`Not paid`), 판매 확정한 일반 상품은 만나서 돈을 낼 수도 있으므로 결제하지 않아도 됩니다. 웹 서버 API: `POST /api/trades/:productId/complete`.
+- `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 경매 상품은 결제한 뒤에만 누를 수 있습니다(`Not paid`). 사이트에서 결제한 거래(바로구매, 즉시구매, 낙찰 결제)는 배송지를 저장해야 합니다(`No address`). 배송지 저장도 같은 거래 행을 잠그므로 동시에 요청해도 순서대로 처리합니다. 판매 확정한 일반 상품은 직접 만나 거래할 수 있으므로 결제와 배송지가 없어도 됩니다. 웹 서버 API: `POST /api/trades/:productId/complete`.
 - `REVIEW_WRITE`: `requestId`, `userId`, `productId`, `rating`(1~5), `content`(500자 이하). 거래 완료 후 구매자만, 거래당 한 번(`transaction_id` 유일). 웹 서버 API: `POST /api/trades/:productId/review`.
 - `SELLER_RATINGS`(`sellerIds`)는 판매자별 평균 별점과 후기 수를, `SELLER_REVIEWS`(`sellerId`)는 최근 후기 5개(구매자 닉네임은 가림)를 돌려줍니다. 웹 서버는 상품 목록에 `seller_rating`을 붙이고, `GET /api/sellers/:id/reviews`로 후기를 보여 줍니다.
 - 거래 상태가 바뀌면 두 사람에게 `TRADE_UPDATED`(`productId`, `memberIds`)를 보냅니다.

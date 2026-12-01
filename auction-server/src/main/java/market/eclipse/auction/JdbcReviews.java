@@ -183,7 +183,8 @@ final class JdbcReviews {
         }
     }
 
-    /** 거래 완료 (구매 확정): only the buyer, only once. An auction must be paid first; 판매 확정 may be paid in person. */
+    /** 거래 완료 (구매 확정): only the buyer, only once. An auction must be paid first, and
+     *  a trade paid here needs its shipping address. 판매 확정 may be paid and handed over in person. */
     Map<String, Object> complete(String userText, long productId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
@@ -209,6 +210,15 @@ final class JdbcReviews {
                     unpaid.setLong(1, productId);
                     try (ResultSet row = unpaid.executeQuery()) {
                         if (row.next()) { connection.rollback(); return reject(requestId, "Not paid"); }
+                    }
+                }
+                // Saving the address locks the same row, so an address saved just before this counts too.
+                try (PreparedStatement noAddress = connection.prepareStatement(
+                        "select 1 from public.payments pay where pay.product_id = ? and not exists("
+                        + "select 1 from public.shipping_addresses a where a.transaction_id = pay.transaction_id)")) {
+                    noAddress.setLong(1, productId);
+                    try (ResultSet row = noAddress.executeQuery()) {
+                        if (row.next()) { connection.rollback(); return reject(requestId, "No address"); }
                     }
                 }
                 try (PreparedStatement done = connection.prepareStatement(
