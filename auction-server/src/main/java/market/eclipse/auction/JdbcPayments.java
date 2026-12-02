@@ -13,7 +13,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
- * 바로구매 (fixed price), 즉시구매 (auction) and 낙찰 결제 (an auction won by bidding) with a mock
+ * 즉시구매 (of a fixed-price product or an auction) and 낙찰 결제 (an auction won by bidding) with a mock
  * payment. No money moves and no card or account number is ever received.
  *
  * The payment, the trade, the sold product, the chat room and its "판매가 완료됐어요" notice are

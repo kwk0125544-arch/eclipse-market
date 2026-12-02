@@ -108,11 +108,11 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 - 조회수가 오르면 `VIEW_COUNT`를 모든 서버로 보냅니다. 웹 서버 API: `POST /api/products/:productId/view` (본문 `{"visitorId":"..."}`).
 - `products.view_count` 칸과 `product_views` 표는 `database/view_count.sql`로 추가합니다. 브라우저는 `product_views`를 읽을 수 없습니다. 사용자가 Supabase로 직접 상품을 수정해도 조회수는 바뀌지 않게 막았습니다.
 
-## 바로구매·즉시구매·낙찰 결제와 종료된 상품 조회
+## 즉시구매·낙찰 결제와 종료된 상품 조회
 
 결제는 **모의 결제**입니다. 실제 돈은 나가지 않으며, 결제 수단만 고르고 카드번호나 계좌번호는 받지도 저장하지도 않습니다. `database/payments.sql`의 `payments`와 `messages.kind`를 씁니다.
 
-- `PURCHASE`: `requestId`, `productId`, `buyerId`, `amount`(구매자가 본 가격), `method`(`CARD`, `TRANSFER`, `EASY_PAY`), `orderId`(결제창마다 만드는 UUID). 일반 상품은 바로구매, 경매는 즉시구매로 처리합니다. 웹 서버 API: `POST /api/products/:id/purchase`. 결제 없이 사던 `BUY_NOW`는 없앴습니다.
+- `PURCHASE`: `requestId`, `productId`, `buyerId`, `amount`(구매자가 본 가격), `method`(`CARD`, `TRANSFER`, `EASY_PAY`), `orderId`(결제창마다 만드는 UUID). 일반 상품과 경매 상품 모두 화면에서는 즉시구매라고 부릅니다. 웹 서버 API: `POST /api/products/:id/purchase`. 결제 없이 사던 `BUY_NOW`는 없앴습니다.
 - 일반 상품은 판매 확정·수정·내리기와 같은 상품 행을, 경매는 입찰·자동 마감과 같은 경매 행을 `FOR UPDATE`로 잠급니다. 여러 명이 동시에 결제해도 한 명만 성공하고 나머지는 결제되지 않습니다. 일반 상품은 문의방 만들기(`CHAT_OPEN`)와 같은 잠금도 먼저 잡으므로 같은 구매자의 방이 두 개 생기지 않습니다.
 - 결제 기록, 거래, 상품 `SOLD`, 채팅방, 채팅방 알림을 한 트랜잭션으로 저장합니다. 하나라도 실패하면 모두 취소됩니다. 일반 상품은 기존 문의방이 있으면 그 방을 쓰고, 경매는 전용 거래 채팅방을 만듭니다.
 - 응답을 받지 못해 같은 `orderId`로 다시 보내면 새로 결제하지 않고 처음 결과를 돌려줍니다. 다른 사람이나 다른 상품이 쓴 `orderId`는 거절합니다.
@@ -124,7 +124,7 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 
 ## 배송지
 
-결제한 거래(바로구매, 즉시구매, 낙찰 결제)의 구매자는 결제 직후 또는 나중에 채팅방에서 배송지를 입력하고, 거래 완료 전까지 수정할 수 있습니다. 사이트에서 결제하지 않는 판매 확정 거래에는 쓰지 않습니다. `database/shipping.sql`의 `shipping_addresses`(거래당 1개)를 씁니다.
+결제한 거래(즉시구매, 낙찰 결제)의 구매자는 결제 직후 또는 나중에 채팅방에서 배송지를 입력하고, 거래 완료 전까지 수정할 수 있습니다. 사이트에서 결제하지 않는 판매 확정 거래에는 쓰지 않습니다. `database/shipping.sql`의 `shipping_addresses`(거래당 1개)를 씁니다.
 
 - `SHIPPING_SAVE`: `requestId`, `userId`, `productId`, `recipient`(40자 이하), `phone`(0으로 시작하는 숫자 9~12자리, 공백과 `-`는 빼고 저장), `postcode`(숫자 5자리), `address`(200자 이하), `detail`, `request`(선택, 각각 100자 이하). 응답 `SHIPPING_SAVED`의 `result`는 `ENTERED`(처음 입력), `EDITED`(수정), `SAME`(바뀐 내용 없음, 알림도 없음)입니다. 웹 서버 API: `PUT /api/trades/:productId/shipping`.
 - Java 서버가 거래 행을 `FOR UPDATE`로 잠그고 구매자 본인인지, 결제했는지, 거래가 진행 중인지 확인합니다. 결제와 거래 완료도 같은 행을 잠그므로 거래 완료 후에는 배송지를 바꿀 수 없습니다. 같은 내용을 다시 저장하면 알림을 또 보내지 않습니다.
@@ -172,7 +172,7 @@ Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 
 
 - 거래는 경매 낙찰이나 결제(`PURCHASE`) 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어질 수도 있습니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
 - `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`, 낙찰자의 결제가 필요한지 나타내는 `needsPayment`, 배송지를 입력할 수 있는 거래인지 나타내는 `canShip`, 저장된 배송지 `shipping`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
-- `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 경매 상품은 결제한 뒤에만 누를 수 있습니다(`Not paid`). 사이트에서 결제한 거래(바로구매, 즉시구매, 낙찰 결제)는 배송지를 저장해야 합니다(`No address`). 배송지 저장도 같은 거래 행을 잠그므로 동시에 요청해도 순서대로 처리합니다. 판매 확정한 일반 상품은 직접 만나 거래할 수 있으므로 결제와 배송지가 없어도 됩니다. 웹 서버 API: `POST /api/trades/:productId/complete`.
+- `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 경매 상품은 결제한 뒤에만 누를 수 있습니다(`Not paid`). 사이트에서 결제한 거래(즉시구매, 낙찰 결제)는 배송지를 저장해야 합니다(`No address`). 배송지 저장도 같은 거래 행을 잠그므로 동시에 요청해도 순서대로 처리합니다. 판매 확정한 일반 상품은 직접 만나 거래할 수 있으므로 결제와 배송지가 없어도 됩니다. 웹 서버 API: `POST /api/trades/:productId/complete`.
 - `REVIEW_WRITE`: `requestId`, `userId`, `productId`, `rating`(1~5), `content`(500자 이하). 거래 완료 후 구매자만, 거래당 한 번(`transaction_id` 유일). 웹 서버 API: `POST /api/trades/:productId/review`.
 - `SELLER_RATINGS`(`sellerIds`)는 판매자별 평균 별점과 후기 수를, `SELLER_REVIEWS`(`sellerId`)는 최근 후기 5개(구매자 닉네임은 가림)를 돌려줍니다. 웹 서버는 상품 목록에 `seller_rating`을 붙이고, `GET /api/sellers/:id/reviews`로 후기를 보여 줍니다.
 - 거래 상태가 바뀌면 두 사람에게 `TRADE_UPDATED`(`productId`, `memberIds`)를 보냅니다.

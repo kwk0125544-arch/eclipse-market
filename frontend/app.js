@@ -915,9 +915,9 @@ function renderDetail(id) {
   ${closed?`<div class="success-box">${product.status==='sold'?`${eligible?'거래가 확정되었어요.':'다른 구매자와 거래가 확정되었어요.'}<br>${eligible?'전용 채팅방에서 배송과 거래 일정을 이야기하세요.':'다른 상품을 둘러보세요.'}`:'입찰 없이 경매가 마감되었어요.'}</div>${product.status==='sold'&&eligible?`<button class="btn primary" data-action="chat" data-id="${id}">거래 채팅방으로 이동 ${icon('arrow')}</button>`:`<a class="btn" href="${auction?'#/auction':'#/market'}">다른 상품 둘러보기</a>`}`:
   own?`<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>${!closed?ownerButtons(product)+promoteButtons(product):''}`:
   auction?`<form class="bid-form" id="bid-form" data-id="${id}"><label for="bid-amount">입찰 금액 · 최소 ${money(minimum)}원</label><div class="money-input"><input type="number" id="bid-amount" min="${minimum}" ${product.buyNow?`max="${product.buyNow}"`:''} step="1" value="${minimum}" required inputmode="numeric"><span>원</span></div><div class="bid-shortcuts">${[1,2,10].map(times=>`<button type="button" data-action="increment" data-amount="${bidStep(product)*times}">+${money(bidStep(product)*times)}원</button>`).join('')}</div><div class="action-row"><button type="button" class="btn heart-btn" data-action="like" data-id="${id}" aria-label="찜하기">${icon('heart')}</button>${product.buyNow?`<button type="button" class="btn" data-action="buy" data-id="${id}">즉시구매</button>`:''}<button type="submit" class="btn primary">입찰하기 ${icon('hammer')}</button></div><p class="helper">마감 3초 이내 입찰 시 남은 시간이 10초로 연장돼요.<br>낙찰되면 판매자와의 거래 채팅방에서 결제해 주세요.</p></form>`:
-  `<div class="action-row"><button class="btn heart-btn ${isLiked(id)?'liked':''}" data-action="like" data-id="${id}" aria-label="${isLiked(id)?'찜 해제':'찜하기'}" aria-pressed="${isLiked(id)}">${icon('heart')}</button><button class="btn" data-action="chat" data-id="${id}">${icon('chat')} 채팅하기</button><button class="btn primary" data-action="buy" data-id="${id}">바로구매</button></div><p class="helper">궁금한 점은 채팅으로 먼저 물어보세요.<br>바로구매로 결제하면 판매가 완료되고 거래 채팅방으로 이동해요.</p>`}
+  `<div class="action-row"><button class="btn heart-btn ${isLiked(id)?'liked':''}" data-action="like" data-id="${id}" aria-label="${isLiked(id)?'찜 해제':'찜하기'}" aria-pressed="${isLiked(id)}">${icon('heart')}</button><button class="btn" data-action="chat" data-id="${id}">${icon('chat')} 채팅하기</button><button class="btn primary" data-action="buy" data-id="${id}">즉시구매</button></div><p class="helper">궁금한 점은 채팅으로 먼저 물어보세요.<br>즉시구매로 결제하면 판매가 완료되고 거래 채팅방으로 이동해요.</p>`}
   </div></section>
-  <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div>${auction?`<div class="panel" id="bid-panel" data-id="${product.id}">${bidPanel(product)}</div>`:`<div class="panel"><h2>거래 안내</h2><p class="description">바로구매로 결제하거나, 판매자와 채팅해 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p></div>`}<div class="panel seller-reviews" id="seller-reviews"><h2>판매자 후기</h2></div></section>`;
+  <section class="detail-bottom"><div class="panel"><h2>상품 이야기</h2><p class="description">${escapeHtml(product.description)}</p></div>${auction?`<div class="panel" id="bid-panel" data-id="${product.id}">${bidPanel(product)}</div>`:`<div class="panel"><h2>거래 안내</h2><p class="description">즉시구매로 결제하거나, 판매자와 채팅해 거래를 시작하세요.\n상품 상태, 구성품과 배송 방법을 먼저 확인하면\n더 편안하게 거래할 수 있어요.</p></div>`}<div class="panel seller-reviews" id="seller-reviews"><h2>판매자 후기</h2></div></section>`;
 }
 function renderChat(id) {
   if (!signedInUser) {
@@ -1301,7 +1301,7 @@ function showCheckout(id) {
   const amount = auction ? product.buyNow : product.price;
   if (!amount) { toast('즉시구매가 없는 상품이에요.'); return; }
   openCheckout({ url: `/api/products/${product.databaseId}/purchase`, amount, title: product.title,
-    image: product.image, seller: product.seller, label: auction ? '즉시구매' : '바로구매' });
+    image: product.image, seller: product.seller, label: '즉시구매' });
 }
 // 낙찰 결제: the winner pays for the trade in its chat room.
 function showTradeCheckout(roomId) {
@@ -1482,7 +1482,7 @@ document.addEventListener('click',event=>{
   if(action==='shipping') showShipping(id);
   if(action==='find-postcode') void findPostcode(button);
   if(action==='chat') goChat(id);
-  if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 바로구매로 결제하거나 판매자와 채팅해 보세요.</li><li>경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.</li><li>입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.</li><li>결제한 뒤에는 배송지를 입력해 주세요. 판매자와 나만 볼 수 있어요.</li><li>결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.</li></ol><p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
+  if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 즉시구매로 결제하거나 판매자와 채팅해 보세요.</li><li>경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.</li><li>입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.</li><li>결제한 뒤에는 배송지를 입력해 주세요. 판매자와 나만 볼 수 있어요.</li><li>결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.</li></ol><p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
 });
 document.querySelector('#search-form').addEventListener('submit',event=>{
   event.preventDefault();searchQuery=document.querySelector('#search').value.trim();selectedCategory='전체';shownCount=10;listType='all';navigate('#/search');

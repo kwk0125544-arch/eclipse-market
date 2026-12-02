@@ -605,7 +605,7 @@ app.get('/api/auctions/:id/bids', async (request, response) => {
   }
 });
 
-// 바로구매·즉시구매 (PURCHASE) and 낙찰 결제 (TRADE_PAY): a mock payment, so only the chosen method is sent, never card or account numbers.
+// 즉시구매 of fixed-price and auction products (PURCHASE) and 낙찰 결제 (TRADE_PAY): a mock payment, so only the chosen method is sent, never card or account numbers.
 // The Java server saves the payment and its chat notice (and the sale, for PURCHASE) in one transaction.
 const paymentMethods = new Set(['CARD', 'TRANSFER', 'EASY_PAY']);
 async function payThroughJava(type, request, response) {
