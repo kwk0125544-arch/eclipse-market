@@ -736,11 +736,21 @@ function navigate(hash) {
 function categoryButtons() {
   return categories.map(([name,symbol]) => `<button class="category ${selectedCategory===name?'selected':''}" data-action="category" data-category="${name}" aria-pressed="${selectedCategory===name}"><span class="category-icon">${icon(symbol)}</span>${name}</button>`).join('');
 }
+// A random id (version 4 UUID). crypto.randomUUID works only on HTTPS and localhost, so a site opened
+// at a plain http:// address (for example http://server-ip:3000) builds one from crypto.getRandomValues.
+function newId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 // 조회수: counted once each time someone opens a product page (the server ignores repeats for 24 hours).
 let pendingView = route()[0] === 'product' ? route()[1] : null;
 function visitorId() {
   let id = localStorage.getItem('eclipse-visitor');
-  if (!id) { id = crypto.randomUUID(); localStorage.setItem('eclipse-visitor', id); }
+  if (!id) { id = newId(); localStorage.setItem('eclipse-visitor', id); }
   return id;
 }
 function showViews(product) {
@@ -1314,7 +1324,7 @@ function showTradeCheckout(roomId) {
 function openCheckout({ url, amount, title, image, seller, label, room = null }) {
   if (checkout?.paying) { toast('결제를 처리하고 있어요. 잠시만 기다려 주세요.'); return; }
   if (!checkout || checkout.url !== url || checkout.amount !== amount || checkout.userId !== signedInUser.id)
-    checkout = { url, amount, userId: signedInUser.id, roomId: room?.databaseId, orderId: crypto.randomUUID(), paying: false };
+    checkout = { url, amount, userId: signedInUser.id, roomId: room?.databaseId, orderId: newId(), paying: false };
   openModal(`${modalHeading('결제하기')}<form id="checkout-form">
     <div class="checkout-product"><img src="${escapeHtml(image)}" alt=""><div><p>${escapeHtml(title)}</p><small>판매자 ${escapeHtml(seller)} · ${label}</small></div></div>
     <fieldset class="pay-methods"><legend>결제 수단</legend>${[['CARD','💳','카드'],['TRANSFER','🏦','계좌이체'],['EASY_PAY','📱','간편결제']].map(([value,emoji,label],index) => `<label><input type="radio" name="method" value="${value}" ${index ? '' : 'checked'}><span>${emoji}<b>${label}</b></span></label>`).join('')}</fieldset>
