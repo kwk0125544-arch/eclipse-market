@@ -225,6 +225,12 @@ final class JdbcReviews {
                         "update public.transactions set status = 'COMPLETED', completed_at = now(), updated_at = now() where product_id = ?")) {
                     done.setLong(1, productId); done.executeUpdate();
                 }
+                // Nobody may see the address after 거래 완료, so it is deleted in the same transaction.
+                try (PreparedStatement forget = connection.prepareStatement(
+                        "delete from public.shipping_addresses a using public.transactions t "
+                        + "where a.transaction_id = t.id and t.product_id = ?")) {
+                    forget.setLong(1, productId); forget.executeUpdate();
+                }
                 connection.commit();
                 tradeChanged(productId, seller, me);
                 JdbcNotifications.aboutProduct(seller, "TRADE_DONE", productId,

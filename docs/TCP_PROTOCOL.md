@@ -124,7 +124,7 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
 
 ## 배송지
 
-결제한 거래(즉시구매, 낙찰 결제)의 구매자는 결제 직후 또는 나중에 채팅방에서 배송지를 입력하고, 거래 완료 전까지 수정할 수 있습니다. 사이트에서 결제하지 않는 판매 확정 거래에는 쓰지 않습니다. `database/shipping.sql`의 `shipping_addresses`(거래당 1개)를 씁니다.
+결제한 거래(즉시구매, 낙찰 결제)의 구매자는 결제 직후 또는 나중에 채팅방에서 배송지를 입력하고, 거래 완료 전까지 수정할 수 있습니다. 거래 완료를 저장할 때 같은 트랜잭션에서 배송지를 지웁니다. 거래 완료 뒤에는 아무도 볼 수 없기 때문입니다. 사이트에서 결제하지 않는 판매 확정 거래에는 쓰지 않습니다. `database/shipping.sql`의 `shipping_addresses`(거래당 1개)를 씁니다.
 
 - `SHIPPING_SAVE`: `requestId`, `userId`, `productId`, `recipient`(40자 이하), `phone`(0으로 시작하는 숫자 9~12자리, 공백과 `-`는 빼고 저장), `postcode`(숫자 5자리), `address`(200자 이하), `detail`, `request`(선택, 각각 100자 이하). 응답 `SHIPPING_SAVED`의 `result`는 `ENTERED`(처음 입력), `EDITED`(수정), `SAME`(바뀐 내용 없음, 알림도 없음)입니다. 웹 서버 API: `PUT /api/trades/:productId/shipping`.
 - Java 서버가 거래 행을 `FOR UPDATE`로 잠그고 구매자 본인인지, 결제했는지, 거래가 진행 중인지 확인합니다. 결제와 거래 완료도 같은 행을 잠그므로 거래 완료 후에는 배송지를 바꿀 수 없습니다. 같은 내용을 다시 저장하면 알림을 또 보내지 않습니다.
