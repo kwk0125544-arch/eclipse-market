@@ -22,7 +22,19 @@ import java.util.function.Consumer;
  * changes it once.
  */
 final class JdbcReviews {
+    /** A paid trade with an address completes by itself this long after payment (default 7 days). */
+    static final long AUTO_COMPLETE_MINUTES = autoCompleteMinutes();
     private final Consumer<Map<String, Object>> events;
+    private boolean lastAutoFailed;
+
+    private static long autoCompleteMinutes() {
+        try {
+            long minutes = Long.parseLong(System.getenv().getOrDefault("TRADE_AUTO_COMPLETE_MINUTES", "10080"));
+            return minutes >= 1 ? minutes : 10080;
+        } catch (NumberFormatException invalid) {
+            return 10080;
+        }
+    }
 
     JdbcReviews(Consumer<Map<String, Object>> events) {
         this.events = events;
@@ -76,7 +88,7 @@ final class JdbcReviews {
             Map<String, Object> trade = null;
             long shippingFor = 0;
             try (PreparedStatement query = connection.prepareStatement(
-                    "select t.status, t.buyer_id, t.final_price, t.completed_at, rv.rating, rv.content, pay.method, t.id "
+                    "select t.status, t.buyer_id, t.final_price, t.completed_at, rv.rating, rv.content, pay.method, t.id, pay.paid_at "
                     + "from public.transactions t left join public.reviews rv on rv.transaction_id = t.id "
                     + "left join public.payments pay on pay.transaction_id = t.id where t.product_id = ?")) {
                 query.setLong(1, productId);
@@ -99,6 +111,9 @@ final class JdbcReviews {
                             trade.put("needsPayment", "AUCTION".equals(saleType) && paidBy == null && active);
                             trade.put("canShip", paidBy != null && active);
                             if (paidBy != null && active) shippingFor = row.getLong(8);
+                            Timestamp paidAt = row.getTimestamp(9);
+                            trade.put("autoCompleteAt", paidAt != null && active
+                                    ? paidAt.toInstant().plusSeconds(AUTO_COMPLETE_MINUTES * 60).toString() : null);
                         }
                     }
                 }
@@ -221,16 +236,7 @@ final class JdbcReviews {
                         if (row.next()) { connection.rollback(); return reject(requestId, "No address"); }
                     }
                 }
-                try (PreparedStatement done = connection.prepareStatement(
-                        "update public.transactions set status = 'COMPLETED', completed_at = now(), updated_at = now() where product_id = ?")) {
-                    done.setLong(1, productId); done.executeUpdate();
-                }
-                // Nobody may see the address after 거래 완료, so it is deleted in the same transaction.
-                try (PreparedStatement forget = connection.prepareStatement(
-                        "delete from public.shipping_addresses a using public.transactions t "
-                        + "where a.transaction_id = t.id and t.product_id = ?")) {
-                    forget.setLong(1, productId); forget.executeUpdate();
-                }
+                finish(connection, productId);
                 connection.commit();
                 tradeChanged(productId, seller, me);
                 JdbcNotifications.aboutProduct(seller, "TRADE_DONE", productId,
@@ -242,6 +248,91 @@ final class JdbcReviews {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        }
+    }
+
+    /** Marks the trade completed. Nobody may see the address after 거래 완료, so it is deleted in the same transaction. */
+    private static void finish(Connection connection, long productId) throws SQLException {
+        try (PreparedStatement done = connection.prepareStatement(
+                "update public.transactions set status = 'COMPLETED', completed_at = now(), updated_at = now() where product_id = ?")) {
+            done.setLong(1, productId); done.executeUpdate();
+        }
+        try (PreparedStatement forget = connection.prepareStatement(
+                "delete from public.shipping_addresses a using public.transactions t "
+                + "where a.transaction_id = t.id and t.product_id = ?")) {
+            forget.setLong(1, productId); forget.executeUpdate();
+        }
+    }
+
+    /**
+     * 자동 거래 완료. A buyer who paid here and saved an address but never pressed 거래 완료 would
+     * keep the trade open forever, so a timer (every minute) completes it AUTO_COMPLETE_MINUTES after
+     * payment. A trade without an address is left alone: the seller had nowhere to send it.
+     * Both team members' servers run this timer; SKIP LOCKED plus the status check make each trade
+     * complete once. Runs on the scheduler thread, so it must never throw.
+     */
+    void completeOverdue() {
+        try (Connection connection = Db.connect()) {
+            List<Long> due = new ArrayList<>();
+            try (PreparedStatement query = connection.prepareStatement(
+                    "select t.product_id from public.transactions t join public.payments pay on pay.transaction_id = t.id "
+                    + "where t.status in ('MATCHED', 'IN_PROGRESS') and pay.paid_at <= now() - make_interval(mins => ?) "
+                    + "and exists(select 1 from public.shipping_addresses a where a.transaction_id = t.id) "
+                    + "order by pay.paid_at limit 20")) {
+                query.setInt(1, (int) Math.min(AUTO_COMPLETE_MINUTES, Integer.MAX_VALUE));
+                try (ResultSet row = query.executeQuery()) { while (row.next()) due.add(row.getLong(1)); }
+            }
+            for (long productId : due) completeOne(connection, productId);
+            if (lastAutoFailed) System.out.println("Automatic trade completion recovered");
+            lastAutoFailed = false;
+        } catch (Exception failure) {
+            if (!lastAutoFailed) System.err.println("Automatic trade completion failed: " + failure.getMessage());
+            lastAutoFailed = true;
+        }
+    }
+
+    private void completeOne(Connection connection, long productId) throws SQLException {
+        connection.setAutoCommit(false);
+        try {
+            UUID seller, buyer;
+            long transactionId;
+            try (PreparedStatement lock = connection.prepareStatement(
+                    "select t.id, t.seller_id, t.buyer_id from public.transactions t where t.product_id = ? "
+                    + "and t.status in ('MATCHED', 'IN_PROGRESS') "
+                    + "and exists(select 1 from public.payments pay where pay.transaction_id = t.id "
+                    + "and pay.paid_at <= now() - make_interval(mins => ?)) "
+                    + "and exists(select 1 from public.shipping_addresses a where a.transaction_id = t.id) "
+                    + "for update skip locked")) {
+                lock.setLong(1, productId); lock.setInt(2, (int) Math.min(AUTO_COMPLETE_MINUTES, Integer.MAX_VALUE));
+                try (ResultSet row = lock.executeQuery()) {
+                    if (!row.next()) { connection.rollback(); return; } // Done by the buyer or by the other server.
+                    transactionId = row.getLong(1); seller = row.getObject(2, UUID.class); buyer = row.getObject(3, UUID.class);
+                }
+            }
+            finish(connection, productId);
+            Long roomId = null;
+            try (PreparedStatement room = connection.prepareStatement(
+                    "select id from public.chat_rooms where transaction_id = ? order by id limit 1")) {
+                room.setLong(1, transactionId);
+                try (ResultSet row = room.executeQuery()) { if (row.next()) roomId = row.getLong(1); }
+            }
+            String days = AUTO_COMPLETE_MINUTES % 1440 == 0 ? (AUTO_COMPLETE_MINUTES / 1440) + "일" : AUTO_COMPLETE_MINUTES + "분";
+            List<Map<String, Object>> notices = roomId == null ? List.of() : JdbcChat.systemNotice(connection, roomId, seller, buyer,
+                    "결제 후 " + days + "이 지나 거래가 자동으로 완료됐어요. 이제 판매자 후기를 남길 수 있어요.",
+                    "결제 후 " + days + "이 지나 거래가 자동으로 완료됐어요.");
+            connection.commit();
+            notices.forEach(events);
+            tradeChanged(productId, seller, buyer);
+            String link = roomId == null ? "#/product/db-" + productId : "#/chat/server-room-" + roomId;
+            JdbcNotifications.aboutProduct(buyer, "TRADE_AUTO_DONE", productId,
+                    "{title} 거래가 결제 후 " + days + "이 지나 자동으로 완료됐어요. 후기를 남겨 주세요.", link);
+            JdbcNotifications.aboutProduct(seller, "TRADE_AUTO_DONE", productId,
+                    "{title} 거래가 결제 후 " + days + "이 지나 자동으로 완료됐어요.", link);
+        } catch (SQLException failure) {
+            connection.rollback();
+            throw failure;
+        } finally {
+            connection.setAutoCommit(true);
         }
     }
 

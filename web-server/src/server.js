@@ -394,6 +394,9 @@ app.post('/api/products', receiveProductImage, async (request, response) => {
     console.error('Create listing failed:', error.code);
     return response.status(500).json({ error: '상품 등록에 실패했습니다.' });
   }
+  // 새 상품 알림: Java checks the listing and shares the news with every team member's server.
+  requestAuctionServer({ type: 'PRODUCT_ANNOUNCE', requestId: randomUUID(), userId: authData.user.id, productId })
+    .catch(error => console.warn('New listing not announced:', error.message));
   return response.status(201).json({ id: productId });
 });
 
@@ -879,10 +882,99 @@ async function notifyChatMembers(memberIds, event) {
   }));
 }
 
+// 경매를 보는 사람 수. A browser on an auction page sends WATCH with the auction id and its visitor id
+// (one count per browser, even with two tabs). This server reports its own numbers to Java, which passes
+// them through the event channel; the numbers from the other team member's server arrive as VIEWERS events.
+const viewerServerId = randomUUID();
+const otherViewers = new Map(); // serverId -> { counts: { productId: n }, at }
+const shownViewers = new Map(); // productId -> count last sent to browsers
+const VIEWER_REPORT_MS = 10_000, VIEWER_STALE_MS = 25_000;
+
+function localViewers() {
+  const byProduct = new Map();
+  for (const client of clients) {
+    if (client.readyState !== WebSocket.OPEN || !client.watching) continue;
+    if (!byProduct.has(client.watching)) byProduct.set(client.watching, new Set());
+    byProduct.get(client.watching).add(client.viewer);
+  }
+  return byProduct;
+}
+
+function viewerTotal(productId, local) {
+  let total = local.get(productId)?.size || 0;
+  for (const [serverId, report] of otherViewers) {
+    if (serverId !== viewerServerId) total += Number(report.counts[productId] || 0);
+  }
+  return total;
+}
+
+function sendViewerCounts(onlyProductId = null) {
+  const local = localViewers();
+  const now = Date.now();
+  for (const [serverId, report] of otherViewers) if (now - report.at > VIEWER_STALE_MS) otherViewers.delete(serverId);
+  const watched = new Set([...clients].map(client => client.watching).filter(Boolean));
+  for (const productId of [...shownViewers.keys()]) if (!watched.has(productId)) shownViewers.delete(productId);
+  for (const productId of watched) {
+    const count = viewerTotal(productId, local);
+    const changed = shownViewers.get(productId) !== count;
+    if (!changed && onlyProductId !== productId) continue;
+    shownViewers.set(productId, count);
+    const message = JSON.stringify({ type: 'VIEWER_COUNT', productId, count });
+    for (const client of clients) {
+      if (client.readyState === WebSocket.OPEN && client.watching === productId
+          && (changed || client.needsViewerCount)) { client.send(message); client.needsViewerCount = false; }
+    }
+  }
+}
+
+// A change is reported within 0.3 s, and the numbers are repeated every 10 s so a lost report heals.
+// A change made while a report is on its way is sent right after it, not 10 s later.
+let viewerReportTimer = null, viewerReporting = false, viewersChanged = false;
+function sendViewerReport() {
+  viewerReporting = true; viewersChanged = false;
+  const counts = {};
+  for (const [productId, viewers] of localViewers()) counts[productId] = viewers.size;
+  requestAuctionServer({ type: 'VIEWERS_REPORT', requestId: randomUUID(), serverId: viewerServerId, counts })
+    .catch(() => { /* Java is down: this server's own numbers still show. */ })
+    .finally(() => {
+      viewerReporting = false;
+      viewerReportTimer = setTimeout(sendViewerReport, viewersChanged ? 300 : VIEWER_REPORT_MS);
+    });
+}
+function reportViewers() {
+  viewersChanged = true;
+  if (viewerReporting) return;
+  clearTimeout(viewerReportTimer);
+  viewerReportTimer = setTimeout(sendViewerReport, 300);
+}
+viewerReportTimer = setTimeout(sendViewerReport, VIEWER_REPORT_MS);
+setInterval(() => sendViewerCounts(), 5_000).unref(); // Drops numbers from a server that stopped reporting.
+
+function watch(socket, productId, viewer) {
+  const next = Number.isSafeInteger(productId) && productId > 0 ? productId : null;
+  socket.viewer = typeof viewer === 'string' && /^[0-9a-f-]{36}$/.test(viewer) ? viewer : socket.viewer;
+  if (socket.watching === next) return;
+  socket.watching = next;
+  socket.needsViewerCount = Boolean(next);
+  sendViewerCounts(next);
+  reportViewers();
+}
+
 webSockets.on('connection', (socket, request) => {
   clients.add(socket);
+  socket.viewer = randomUUID();
   socket.send(JSON.stringify({ type: 'CONNECTED', service: 'eclipse-market-web' }));
-  socket.on('close', () => clients.delete(socket));
+  socket.on('message', data => {
+    if (data.length > 200) return;
+    try {
+      const message = JSON.parse(data.toString('utf8'));
+      if (message.type === 'WATCH') watch(socket, Number(message.productId), message.viewer);
+    } catch { /* Ignore malformed messages. */ }
+  });
+  socket.on('close', () => {
+    clients.delete(socket);
+    if (socket.watching) { socket.watching = null; sendViewerCounts(); reportViewers(); }
+  });
   socket.accessToken = readAccessToken(request);
   // Start the lookup now, and retry on delivery if this first lookup is slow.
   void socketUserId(socket);
@@ -906,6 +998,23 @@ function routeAuctionEvent(event) {
       || event.type === 'PRODUCT_PROMOTED' || event.type === 'PRODUCT_UPDATED' || event.type === 'PRODUCT_REMOVED') {
     const message = JSON.stringify(event);
     for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
+  }
+  if (event.type === 'PRODUCT_CREATED') {
+    // Everyone's list gains the product; the seller's own screens are told it was theirs. The id stays here.
+    const { sellerId, ...publicEvent } = event;
+    void Promise.all([...clients].map(async client => {
+      if (client.readyState !== WebSocket.OPEN) return;
+      const userId = await socketUserId(client);
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(JSON.stringify({ ...publicEvent, mine: Boolean(userId && userId === sellerId) }));
+      }
+    }));
+  }
+  if (event.type === 'VIEWERS' && typeof event.serverId === 'string' && event.counts && typeof event.counts === 'object') {
+    if (event.serverId !== viewerServerId) {
+      otherViewers.set(event.serverId, { counts: event.counts, at: Date.now() });
+      sendViewerCounts();
+    }
   }
   if (event.type === 'CHAT_MESSAGE') {
     // Retry the cookie-based account lookup at delivery time when the first

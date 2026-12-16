@@ -131,3 +131,5 @@ dialog:focus,.modal-heading button:focus,.modal-heading button:focus-visible{out
 @media(min-width:1101px){.header-actions [data-icon]{position:relative;top:1px}}
 @media(min-width:761px){.category-toggle [data-icon]{position:relative;top:1px}}
 @media(max-width:760px){.navigation>.category-toggle{font-size:0}}
+.photo-tag.new{background:#202126;color:#fff}.card.fresh .card-photo{animation:fresh-card 1.6s ease-out 2}@keyframes fresh-card{0%{box-shadow:0 0 0 0 #ec414680}100%{box-shadow:0 0 0 10px #ec414600}}.viewer-count{display:flex;align-items:center;gap:7px;margin:-6px 0 14px;font-size:12px;color:#6b6c72}
+.auto-complete{display:inline-block;margin-top:4px;font-size:11px;color:#8a8a8f}

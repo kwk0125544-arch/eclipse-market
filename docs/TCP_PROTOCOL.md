@@ -89,7 +89,7 @@ Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `e
     {"type":"OUTBID","auctionId":12,"title":"...","currentPrice":220000,"memberIds":["직전 최고 입찰자 ID"]}
     {"type":"LIKED_AUCTION_ENDING","auctionId":12,"title":"...","endsAt":"...","memberIds":["..."]}
 
-웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`, `MOLE_CLEARED`, `PRODUCT_PROMOTED`, `PRODUCT_UPDATED`, `PRODUCT_REMOVED`는 모든 브라우저에, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.
+웹 서버는 `BID_ACCEPTED`, `FAVORITE_COUNT`, `VIEW_COUNT`, `MOLE_CLEARED`, `PRODUCT_PROMOTED`, `PRODUCT_CREATED`, `PRODUCT_UPDATED`, `PRODUCT_REMOVED`는 모든 브라우저에, `VIEWERS`는 합산해서 그 경매를 보는 브라우저에만, 나머지는 `memberIds`에 있는 계정의 브라우저에만 보냅니다(사용자 ID 목록은 브라우저로 보내지 않습니다). DB 연결은 서버 하나당 최대 4개를 재사용하고(`Db`), 채널용 연결 2개(듣기 1개, 보내기 1개)를 따로 씁니다. Supabase 무료 DB의 동시 연결 한도(15개)를 두 서버가 나눠 쓰기 위해서입니다. 이벤트는 바로 보내지 않고 대기 줄에 넣어 보내기 전용 스레드가 순서대로 보냅니다. 입찰·채팅·찜 처리 중에 연결을 하나 더 빌리면, 요청이 몰릴 때 모든 요청이 서로의 연결을 기다리며 멈출 수 있기 때문입니다.
 
 ## 찜
 
@@ -165,15 +165,43 @@ Java 서버는 상품 행과 경매 행을 `FOR UPDATE`로 잠근 뒤 입찰이 
 - 거절 `PRODUCT_REJECTED`: `Has bids`, `Not your product`, `Product closed`, `Product not found`, `Invalid auction prices`, `Invalid product`.
 - 성공하면 `PRODUCT_UPDATED` 또는 `PRODUCT_REMOVED`(`productId`)를 모든 서버에 보내고, 화면은 상품 목록을 다시 불러옵니다.
 
+## 새 상품 실시간 표시
+
+상품 등록은 웹 서버가 Supabase(`create_listing`)에 저장합니다. 저장이 끝나면 웹 서버가 Java 서버에 알리고, Java 서버가 DB 알림 채널로 모든 팀원의 서버에 퍼뜨립니다. 그래서 다른 컴퓨터에서 올린 경매도 새로고침 없이 목록에 나타납니다.
+
+- `PRODUCT_ANNOUNCE`: `requestId`, `userId`, `productId`. 판매자 본인의 판매 중인 상품이고 2분 안에 등록된 것만 알립니다(같은 알림을 나중에 다시 보낼 수 없게). 응답 `PRODUCT_ANNOUNCED`, 거절 `PRODUCT_REJECTED`(`Not your product`, `Product closed`, `Too late to announce`, `Product not found`).
+- 이벤트 `PRODUCT_CREATED`: `productId`, `saleType`, `title`, `sellerId`. 웹 서버는 `sellerId`를 빼고, 판매자 본인 화면에만 `mine: true`를 붙여 모든 브라우저에 보냅니다. 화면은 목록을 다시 불러오고, 다른 사람이 올린 상품에는 1분 동안 NEW 표시를, 경매면 "새 경매가 올라왔어요" 안내를 띄웁니다.
+
+## 경매를 보는 사람 수
+
+브라우저와 웹 서버 사이(WebSocket):
+
+- 브라우저 → 웹 서버 `WATCH`: `productId`(보고 있는 진행 중인 경매, 페이지를 떠나면 `null`), `viewer`(브라우저마다 정해진 방문자 ID). 같은 브라우저의 탭 여러 개는 한 명으로 셉니다.
+- 웹 서버 → 브라우저 `VIEWER_COUNT`: `productId`, `count`. 그 경매를 보고 있는 브라우저에만, 숫자가 바뀔 때 보냅니다.
+
+웹 서버와 Java 서버 사이(TCP):
+
+- `VIEWERS_REPORT`: `requestId`, `serverId`(웹 서버를 켤 때 만든 UUID), `counts`(`{"경매번호": 사람 수}`, 보는 사람이 있는 경매만, 200개까지). 변화가 생기면 0.3초 안에, 그리고 10초마다 다시 보냅니다. 응답 `VIEWERS_SHARED`.
+- Java 서버는 받은 숫자를 검사한 뒤 이벤트 `VIEWERS`(`serverId`, `counts`)로 DB 알림 채널에 보냅니다. 각 웹 서버는 자기 서버의 숫자와 다른 서버들의 최근 보고를 더해서 보여 줍니다. 25초 동안 보고가 없는 서버의 숫자는 빼서, 꺼진 서버의 사람이 계속 남지 않게 합니다.
+
+## 자동 거래 완료
+
+사이트에서 결제하고 배송지를 저장한 거래는 구매자가 거래 완료를 누르지 않아도 결제 후 7일이 지나면 Java 서버가 완료합니다. 배송지가 없는 거래는 판매자가 보낼 곳이 없으므로 자동으로 완료하지 않습니다.
+
+- Java 서버의 타이머가 1분마다 대상 거래를 찾고, 거래마다 `FOR UPDATE SKIP LOCKED`로 잠근 뒤 상태와 기간을 다시 확인합니다. 두 팀원의 서버가 동시에 타이머를 돌려도, 구매자가 그 순간 거래 완료를 눌러도 한 번만 완료됩니다.
+- 완료할 때는 `TRADE_COMPLETE`와 같이 배송지를 지우고, 채팅방에 구매자용·판매자용 안내를 남기고, 두 사람에게 `TRADE_AUTO_DONE` 알림과 `TRADE_UPDATED`를 보냅니다.
+- `TRADE_INFO`의 `trade.autoCompleteAt`은 자동 완료 예정 시각입니다(결제한 진행 중인 거래만). 화면은 배송지를 저장한 뒤 그 시각을 안내합니다.
+- 시험할 때는 Java 서버 환경 변수 `TRADE_AUTO_COMPLETE_MINUTES`로 기간을 분 단위로 줄일 수 있습니다(기본 10080분 = 7일).
+
 
 ## 거래 완료, 후기·별점, 알림함
 
 `database/reviews.sql`의 `reviews`(거래당 후기 1개), `notifications`(알림함), `transactions.completed_at`을 씁니다.
 
 - 거래는 경매 낙찰이나 결제(`PURCHASE`) 때 만들어지고, 일반 상품은 판매자가 문의 채팅방에서 **판매 확정**을 누르면 만들어질 수도 있습니다(`TRADE_SELL`: `requestId`, `userId`, `roomId`). 상품 행을 잠그고 판매자 본인의 판매 중인 일반 상품인지 확인한 뒤 거래를 만들고 상품을 `SOLD`로 바꿉니다.
-- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`, 낙찰자의 결제가 필요한지 나타내는 `needsPayment`, 배송지를 입력할 수 있는 거래인지 나타내는 `canShip`, 저장된 배송지 `shipping`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
+- `TRADE_INFO`: `requestId`, `userId`, `roomId`. 채팅방 위의 거래 막대에 보여 줄 내용(`canSell`, `trade`의 `status`, `isBuyer`, `review`, 결제 수단 `paidBy`, 낙찰자의 결제가 필요한지 나타내는 `needsPayment`, 배송지를 입력할 수 있는 거래인지 나타내는 `canShip`, 저장된 배송지 `shipping`, 자동 완료 예정 시각 `autoCompleteAt`)을 돌려줍니다. 웹 서버 API: `GET /api/chat/rooms/:id/trade`, `POST /api/chat/rooms/:id/sell`.
 - `TRADE_COMPLETE`: `requestId`, `userId`, `productId`. 구매자만 한 번 누를 수 있습니다(거래 행 `FOR UPDATE`). 경매 상품은 결제한 뒤에만 누를 수 있습니다(`Not paid`). 사이트에서 결제한 거래(즉시구매, 낙찰 결제)는 배송지를 저장해야 합니다(`No address`). 배송지 저장도 같은 거래 행을 잠그므로 동시에 요청해도 순서대로 처리합니다. 판매 확정한 일반 상품은 직접 만나 거래할 수 있으므로 결제와 배송지가 없어도 됩니다. 웹 서버 API: `POST /api/trades/:productId/complete`.
 - `REVIEW_WRITE`: `requestId`, `userId`, `productId`, `rating`(1~5), `content`(500자 이하). 거래 완료 후 구매자만, 거래당 한 번(`transaction_id` 유일). 웹 서버 API: `POST /api/trades/:productId/review`.
 - `SELLER_RATINGS`(`sellerIds`)는 판매자별 평균 별점과 후기 수를, `SELLER_REVIEWS`(`sellerId`)는 최근 후기 5개(구매자 닉네임은 가림)를 돌려줍니다. 웹 서버는 상품 목록에 `seller_rating`을 붙이고, `GET /api/sellers/:id/reviews`로 후기를 보여 줍니다.
 - 거래 상태가 바뀌면 두 사람에게 `TRADE_UPDATED`(`productId`, `memberIds`)를 보냅니다.
-- 알림: 입찰 밀림(`OUTBID`), 찜한 경매 마감 1분 전(`ENDING`), 낙찰(`WON`, `SOLD`), 결제(`PAID`, `SALE_PAID`), 배송지 입력(`SHIPPING`), 배송지 수정(`SHIPPING_EDITED`), 유찰(`EXPIRED`), 판매 확정(`SOLD_TO_YOU`), 거래 완료(`TRADE_DONE`), 후기(`REVIEW`)를 `notifications`에 저장하고 `NOTIFICATION`(`notification`, `memberIds`)으로 받는 사람에게만 보냅니다. 저장은 알림 전용 스레드가 따로 해서, 입찰이나 마감 처리가 연결을 붙잡은 채 기다리지 않습니다. `NOTIFICATIONS`(최근 30개와 안 읽은 수), `NOTIFICATIONS_READ`(모두 읽음). 웹 서버 API: `GET /api/notifications`, `POST /api/notifications/read`.
+- 알림: 입찰 밀림(`OUTBID`), 찜한 경매 마감 1분 전(`ENDING`), 낙찰(`WON`, `SOLD`), 결제(`PAID`, `SALE_PAID`), 배송지 입력(`SHIPPING`), 배송지 수정(`SHIPPING_EDITED`), 유찰(`EXPIRED`), 판매 확정(`SOLD_TO_YOU`), 거래 완료(`TRADE_DONE`), 자동 거래 완료(`TRADE_AUTO_DONE`), 후기(`REVIEW`)를 `notifications`에 저장하고 `NOTIFICATION`(`notification`, `memberIds`)으로 받는 사람에게만 보냅니다. 저장은 알림 전용 스레드가 따로 해서, 입찰이나 마감 처리가 연결을 붙잡은 채 기다리지 않습니다. `NOTIFICATIONS`(최근 30개와 안 읽은 수), `NOTIFICATIONS_READ`(모두 읽음). 웹 서버 API: `GET /api/notifications`, `POST /api/notifications/read`.

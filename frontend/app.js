@@ -324,6 +324,14 @@ async function loadTradeInfo(room, again = false) {
   finally { if (loadingTrade.get(room.databaseId) === request) loadingTrade.delete(room.databaseId); }
 }
 const stars = rating => '★'.repeat(rating) + '☆'.repeat(5 - rating);
+// 자동 거래 완료: a paid trade with an address completes by itself 7 days after payment.
+function autoCompleteNote(iso, buyer) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const when = date.toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return buyer ? `<br><small class="auto-complete">누르지 않으면 ${when}에 자동으로 거래 완료돼요.</small>`
+    : `<br><small class="auto-complete">구매자가 누르지 않아도 ${when}에 자동으로 거래 완료돼요.</small>`;
+}
 function tradeBar(room) {
   const info = tradeInfo.get(room.databaseId);
   if (!info) { void loadTradeInfo(room); return ''; }
@@ -338,9 +346,10 @@ function tradeBar(room) {
   const paid = trade.paidBy ? `<b class="paid-mark">결제 완료 ${money(trade.price)}원</b> ` : '';
   if (trade.canShip) {
     const shipButton = label => `<button class="btn ${trade.shipping ? '' : 'primary'}" data-action="shipping" data-id="${room.id}">${label}</button>`;
-    if (trade.isBuyer) return `<p>${paid}${trade.shipping ? '물건을 받은 뒤 거래 완료를 눌러 주세요.' : '배송지를 저장하면 거래 완료를 누를 수 있어요.'}</p><div class="trade-buttons">${shipButton(trade.shipping ? '배송지 수정' : '배송지 입력')}<button class="btn ${trade.shipping ? 'primary' : ''}" data-action="complete-trade" data-product="${product}" data-room="${room.databaseId}" ${trade.shipping ? '' : 'disabled'}>거래 완료</button></div>`;
+    const auto = trade.shipping && trade.autoCompleteAt ? autoCompleteNote(trade.autoCompleteAt, trade.isBuyer) : '';
+    if (trade.isBuyer) return `<p>${paid}${trade.shipping ? `물건을 받은 뒤 거래 완료를 눌러 주세요.${auto}` : '배송지를 저장하면 거래 완료를 누를 수 있어요.'}</p><div class="trade-buttons">${shipButton(trade.shipping ? '배송지 수정' : '배송지 입력')}<button class="btn ${trade.shipping ? 'primary' : ''}" data-action="complete-trade" data-product="${product}" data-room="${room.databaseId}" ${trade.shipping ? '' : 'disabled'}>거래 완료</button></div>`;
     return trade.shipping
-      ? `<p>${paid}배송지를 확인하고 상품을 보내 주세요.</p><button class="btn primary" data-action="shipping" data-id="${room.id}">배송지 보기</button>`
+      ? `<p>${paid}배송지를 확인하고 상품을 보내 주세요.${auto}</p><button class="btn primary" data-action="shipping" data-id="${room.id}">배송지 보기</button>`
       : `<p>${paid}구매자가 배송지를 입력하면 여기에서 볼 수 있어요.</p>`;
   }
   if (trade.status !== 'COMPLETED') return trade.isBuyer
@@ -779,14 +788,16 @@ function updateLikeUI(id) {
     if (count.dataset.likeCount === String(id) && product) count.textContent = likeCount(product);
   });
 }
+// 새 상품: products that arrived while this page was open get a NEW tag for a minute.
+const freshProducts = new Set();
 function card(product) {
   const auction = product.type === 'auction';
   const liked = isLiked(product.id);
   const label = product.status === 'open' ? (auction?'경매':'') : (product.status==='sold'?'판매완료':'경매 종료');
-  return `<article class="card${isHot(product)?' hot':''}">
+  return `<article class="card${isHot(product)?' hot':''}${freshProducts.has(product.databaseId)?' fresh':''}">
     <a href="#/product/${product.id}" aria-label="${escapeHtml(product.title)} 상세 보기"><div class="card-photo">
       <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}" loading="lazy">
-      ${label?`<div class="photo-tags"><span class="photo-tag ${auction?'auction':''}">${label}</span>${isHot(product)?'<span class="photo-tag hot">🔥 HOT</span>':''}</div>`:''}
+      ${label||freshProducts.has(product.databaseId)?`<div class="photo-tags">${label?`<span class="photo-tag ${auction?'auction':''}">${label}</span>`:''}${freshProducts.has(product.databaseId)?'<span class="photo-tag new">NEW</span>':''}${isHot(product)?'<span class="photo-tag hot">🔥 HOT</span>':''}</div>`:''}
       ${auction?`<div class="time-ribbon"><span>${icon('clock')} ${product.status==='open'?'마감까지':'종료된 경매'}</span><b data-timer="${product.id}">${remaining(product)}</b></div>`:''}
     </div><div class="card-content"><h3 class="card-title">${escapeHtml(product.title)}</h3>
     <div class="price">${auction?'<small>현재가</small>':''}${money(product.price)}<span class="unit">원</span></div>
@@ -920,7 +931,7 @@ function renderDetail(id) {
   <div class="detail-info"><div class="detail-tags"><span class="tag ${auction?'red':''}">${auction?'실시간 경매':'일반 거래'}</span><span class="tag">${product.condition}</span><span class="tag">전국 택배</span></div><h1>${escapeHtml(product.title)}</h1>
   <div class="seller"><span class="avatar">${escapeHtml(product.seller.slice(0,1))}</span><div><b>${escapeHtml(product.seller)}</b><small>이클립스의 취향을 나누는 상점</small></div>${product.sellerRating?`<span class="seller-rating">★ ${Number(product.sellerRating.average).toFixed(1)} <span style="color:#aaa">(후기 ${product.sellerRating.count})</span></span>`:'<span class="seller-rating" style="color:#aaa">아직 후기가 없어요</span>'}</div>
   <div class="price-caption">${closed?(product.status==='sold'?'판매완료 금액':'마지막 입찰가'):auction?'현재 최고 입찰가':'판매 가격'}</div><div class="detail-price">${money(product.price)}<small>원</small></div>
-  ${auction?`<div class="auction-clock"><span>${icon('clock')} ${closed?'경매가 종료되었어요':'경매 마감까지'}</span><b data-timer="${id}">${remaining(product)}</b></div>`:''}
+  ${auction?`<div class="auction-clock"><span>${icon('clock')} ${closed?'경매가 종료되었어요':'경매 마감까지'}</span><b data-timer="${id}">${remaining(product)}</b></div>${closed?'':`<p class="viewer-count" data-viewers="${product.databaseId}"${viewerCounts.has(product.databaseId)?'':' hidden'}>${viewerText(viewerCounts.get(product.databaseId))}</p>`}`:''}
   <dl class="facts">${auction?`<dt>즉시구매가</dt><dd>${product.buyNow?`${money(product.buyNow)}원`:'없음'}</dd><dt>입찰 단위</dt><dd>${money(bidStep(product))}원 이상</dd>`:''}<dt>상품 상태</dt><dd>${product.condition}</dd><dt>배송 방법</dt><dd>전국 택배 · 배송비는 판매자와 협의</dd></dl>
   ${closed?`<div class="success-box">${product.status==='sold'?`${eligible?'거래가 확정되었어요.':'다른 구매자와 거래가 확정되었어요.'}<br>${eligible?'전용 채팅방에서 배송과 거래 일정을 이야기하세요.':'다른 상품을 둘러보세요.'}`:'입찰 없이 경매가 마감되었어요.'}</div>${product.status==='sold'&&eligible?`<button class="btn primary" data-action="chat" data-id="${id}">거래 채팅방으로 이동 ${icon('arrow')}</button>`:`<a class="btn" href="${auction?'#/auction':'#/market'}">다른 상품 둘러보기</a>`}`:
   own?`<div class="notice-inline">내가 등록한 상품입니다. 내 상점에서 거래 현황을 확인할 수 있어요.</div>${!closed?ownerButtons(product)+promoteButtons(product):''}`:
@@ -1144,6 +1155,32 @@ function render() {
   document.querySelectorAll('.mobile-nav a').forEach(link=>link.classList.toggle('active',link.hash===`#/${page||''}`));
   showChatDot();
   showAuctionDot();
+  const watched = page === 'product' ? getProduct(id) : null;
+  watchAuction(watched?.type === 'auction' && watched.status === 'open' && watched.remote ? watched.databaseId : null);
+}
+// 경매를 보는 사람 수: this browser tells the server which open auction it is looking at.
+let watchingId = null;
+const viewerCounts = new Map();
+function viewerText(count) {
+  return `<span class="live-dot"></span> ${count > 1 ? `지금 ${count}명이 이 경매를 보고 있어요` : '지금 이 경매를 보고 있는 사람은 나뿐이에요'}`;
+}
+function sendWatch() {
+  if (liveSocket?.readyState === WebSocket.OPEN) {
+    liveSocket.send(JSON.stringify({ type: 'WATCH', productId: watchingId, viewer: visitorId() }));
+  }
+}
+function watchAuction(productId) {
+  if (watchingId === productId) return;
+  watchingId = productId;
+  sendWatch();
+}
+function showViewerCount(event) {
+  const productId = Number(event.productId), count = Number(event.count);
+  if (!Number.isSafeInteger(productId) || !Number.isSafeInteger(count) || count < 0) return;
+  viewerCounts.set(productId, count);
+  document.querySelectorAll(`[data-viewers="${productId}"]`).forEach(line => {
+    line.innerHTML = viewerText(count); line.hidden = false;
+  });
 }
 // 실시간 경매 menu: the red dot means an auction is open right now.
 function showAuctionDot() {
@@ -1218,6 +1255,7 @@ function connectLiveBids() {
   if (liveSocket && (liveSocket.readyState === WebSocket.CONNECTING || liveSocket.readyState === WebSocket.OPEN)) return;
   const socket = new WebSocket(`${liveProtocol}//${location.host}/api/ws`);
   liveSocket = socket;
+  socket.addEventListener('open', () => { if (liveSocket === socket) sendWatch(); });
   socket.addEventListener('message', message => {
     try {
       const event = JSON.parse(message.data);
@@ -1241,6 +1279,18 @@ function connectLiveBids() {
       if (event.type === 'PRODUCT_UPDATED' || event.type === 'PRODUCT_REMOVED') {
         const viewing = route()[0] === 'product' && route()[1] === `db-${event.productId}`;
         if (event.type === 'PRODUCT_REMOVED' && viewing) toast('판매자가 이 상품을 내렸어요.');
+        void loadRemoteProducts().catch(() => {});
+      }
+      if (event.type === 'VIEWER_COUNT') showViewerCount(event);
+      if (event.type === 'PRODUCT_CREATED') {
+        const productId = Number(event.productId);
+        if (!event.mine && Number.isSafeInteger(productId)) {
+          freshProducts.add(productId);
+          setTimeout(() => { freshProducts.delete(productId); document.querySelectorAll('.card.fresh').forEach(card => {
+            if (!card.querySelector(`[href="#/product/db-${productId}"]`)) return;
+            card.classList.remove('fresh'); card.querySelector('.photo-tag.new')?.remove(); }); }, 60_000);
+          if (event.saleType === 'AUCTION') toast(`새 경매가 올라왔어요: "${String(event.title || '').slice(0, 40)}"`);
+        }
         void loadRemoteProducts().catch(() => {});
       }
       if (event.type === 'PRODUCT_PROMOTED') {

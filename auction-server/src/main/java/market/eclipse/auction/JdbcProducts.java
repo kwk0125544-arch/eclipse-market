@@ -156,6 +156,40 @@ final class JdbcProducts {
         return result;
     }
 
+    /**
+     * 새 상품 알림. The web server saves a new listing itself (Supabase create_listing), then asks here
+     * so the news goes through the event channel to every team member's server. Only the seller's own
+     * listing, still on sale and made in the last two minutes, is announced, so it cannot be replayed.
+     */
+    Map<String, Object> created(String userText, long productId, String requestId) {
+        UUID user;
+        try { user = UUID.fromString(userText); } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid user"); }
+        Map<String, Object> event = new HashMap<>();
+        try (Connection connection = Db.connect();
+             PreparedStatement query = connection.prepareStatement(
+                     "select seller_id, status, sale_type, title, created_at > now() - interval '2 minutes' "
+                     + "from public.products where id = ?")) {
+            query.setLong(1, productId);
+            try (ResultSet row = query.executeQuery()) {
+                if (!row.next()) return reject(requestId, "Product not found");
+                if (!user.equals(row.getObject(1, UUID.class))) return reject(requestId, "Not your product");
+                if (!"OPEN".equals(row.getString(2))) return reject(requestId, "Product closed");
+                if (!row.getBoolean(5)) return reject(requestId, "Too late to announce");
+                event.put("saleType", row.getString(3));
+                event.put("title", row.getString(4));
+            }
+        } catch (SQLException unavailable) {
+            return reject(requestId, "Database unavailable");
+        }
+        event.put("type", "PRODUCT_CREATED");
+        event.put("productId", productId);
+        event.put("sellerId", user.toString()); // The web server keeps it; browsers only learn whether it is theirs.
+        events.accept(event);
+        Map<String, Object> result = reply("PRODUCT_ANNOUNCED", requestId);
+        result.put("productId", productId);
+        return result;
+    }
+
     /** Every screen reloads the product list (and leaves the page of a removed product). */
     private void announce(String type, long productId) {
         Map<String, Object> event = new HashMap<>();

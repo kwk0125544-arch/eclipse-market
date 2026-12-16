@@ -38,6 +38,7 @@ public final class AuctionServerApplication {
             BUS.start();
             timer.scheduleWithFixedDelay(closer::closeDue, 1, 1, TimeUnit.SECONDS);
             timer.scheduleWithFixedDelay(FAVORITES::announceEndingSoon, 2, 5, TimeUnit.SECONDS);
+            timer.scheduleWithFixedDelay(REVIEWS::completeOverdue, 10, 60, TimeUnit.SECONDS);
             System.out.println("Auction closer checks for ended auctions every second");
         } else {
             System.err.println("DATABASE_* not set: auctions will not close automatically");
@@ -120,6 +121,9 @@ public final class AuctionServerApplication {
                                 command.path("condition").asText(""), command.path("price").asLong(),
                                 command.hasNonNull("buyNow") ? command.path("buyNow").asLong() : null,
                                 command.hasNonNull("imagePath") ? command.path("imagePath").asText() : null, requestId);
+                        case "PRODUCT_ANNOUNCE" -> PRODUCTS.created(command.path("userId").asText(""),
+                                command.path("productId").asLong(), requestId);
+                        case "VIEWERS_REPORT" -> viewers(command, requestId);
                         case "PRODUCT_CANCEL" -> PRODUCTS.cancel(command.path("userId").asText(""),
                                 command.path("productId").asLong(), requestId);
                         case "NOTIFICATIONS" -> JdbcNotifications.list(command.path("userId").asText(""), requestId);
@@ -180,6 +184,32 @@ public final class AuctionServerApplication {
 
     private static Map<String, Object> error(String type, String requestId, String message) {
         return Map.of("type", type, "requestId", requestId, "message", message);
+    }
+
+    /**
+     * 경매를 보는 사람 수. Each web server reports how many people on it are looking at each auction
+     * (only auctions someone is watching). Java passes the report on through the event channel, so
+     * every web server can add up the numbers from both team members' servers.
+     */
+    private static Object viewers(JsonNode command, String requestId) {
+        String server = command.path("serverId").asText("");
+        JsonNode counts = command.path("counts");
+        if (!server.matches("[0-9a-f-]{36}") || !counts.isObject() || counts.size() > 200) {
+            return error("ERROR", requestId, "Invalid viewers");
+        }
+        Map<String, Object> clean = new HashMap<>();
+        for (Iterator<Map.Entry<String, JsonNode>> it = counts.fields(); it.hasNext(); ) {
+            Map.Entry<String, JsonNode> entry = it.next();
+            if (!entry.getKey().matches("[1-9][0-9]{0,17}") || !entry.getValue().canConvertToInt()) continue;
+            int count = entry.getValue().asInt();
+            if (count > 0 && count <= 100_000) clean.put(entry.getKey(), count);
+        }
+        Map<String, Object> event = new HashMap<>();
+        event.put("type", "VIEWERS");
+        event.put("serverId", server);
+        event.put("counts", clean);
+        publish(event);
+        return Map.of("type", "VIEWERS_SHARED", "requestId", requestId);
     }
 
     private static Object register(JsonNode command, String requestId) {
