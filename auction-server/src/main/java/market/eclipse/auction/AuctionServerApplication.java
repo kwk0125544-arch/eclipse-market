@@ -30,8 +30,10 @@ public final class AuctionServerApplication {
 
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(System.getenv().getOrDefault("AUCTION_SERVER_PORT", "9100"));
-        ExecutorService clients = Executors.newCachedThreadPool();
-        ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+        // Named threads, so logs show which connection or the timer did the work.
+        java.util.concurrent.atomic.AtomicInteger connections = new java.util.concurrent.atomic.AtomicInteger();
+        ExecutorService clients = Executors.newCachedThreadPool(task -> new Thread(task, "client-" + connections.incrementAndGet()));
+        ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> new Thread(task, "auction-timer"));
         JdbcAuctionCloser closer = new JdbcAuctionCloser(AuctionServerApplication::publish);
         if (closer.configured()) {
             JdbcNotifications.init(AuctionServerApplication::publish);
@@ -57,6 +59,7 @@ public final class AuctionServerApplication {
 
     /** Sends an event to every server's web server (through the database channel). */
     private static void publish(Map<String, Object> event) {
+        DemoLog.event(event);
         BUS.publish(event);
     }
 
@@ -88,8 +91,10 @@ public final class AuctionServerApplication {
             String line;
             while ((line = input.readLine()) != null) {
                 Object answer;
+                long started = System.currentTimeMillis();
                 try {
                     JsonNode command = JSON.readTree(line);
+                    DemoLog.request(command);
                     String type = command.path("type").asText();
                     String requestId = command.path("requestId").asText("");
                     answer = switch (type) {
@@ -173,6 +178,7 @@ public final class AuctionServerApplication {
                 } catch (Exception invalid) {
                     answer = error("ERROR", "", "Invalid request");
                 }
+                DemoLog.reply(answer, System.currentTimeMillis() - started);
                 link.send(answer);
             }
         } catch (IOException disconnected) {

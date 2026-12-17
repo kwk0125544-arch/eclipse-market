@@ -7,6 +7,7 @@ import net from 'node:net';
 import { createClient } from '@supabase/supabase-js';
 import multer from 'multer';
 import { WebSocket, WebSocketServer } from 'ws';
+import { demoLog, demoLogOn, summary } from './demo-log.js';
 
 config({ path: fileURLToPath(new URL('../../.env', import.meta.url)) });
 
@@ -32,6 +33,11 @@ const productImageUpload = multer({
 
 const app = express();
 app.use(express.json());
+// 시연용 통신 로그: each change the browser asks for (POST, PUT, DELETE) shows as one HTTP line.
+app.use('/api', (request, _response, next) => {
+  if (demoLogOn && request.method !== 'GET') demoLog('브라우저', 'Node', 'HTTP', `${request.method} /api${request.path}`);
+  next();
+});
 app.use(express.static(fileURLToPath(new URL('../../frontend/', import.meta.url))));
 
 const authCookie = 'eclipse_access';
@@ -224,7 +230,12 @@ function requestAuctionServer(command) {
     let reply = '';
     socket.setEncoding('utf8');
     socket.setTimeout(8000);
-    socket.on('connect', () => socket.write(JSON.stringify(command) + '\n'));
+    const started = Date.now();
+    const shown = command.type !== 'VIEWERS_REPORT'; // sent every few seconds; the counts show as VIEWER_COUNT
+    socket.on('connect', () => {
+      if (shown) demoLog('Node', 'Java', 'TCP', command.type, summary(command));
+      socket.write(JSON.stringify(command) + '\n');
+    });
     socket.on('data', chunk => {
       reply += chunk;
       if (reply.length > 1024 * 1024) return socket.destroy(new Error('Auction response too large'));
@@ -232,6 +243,7 @@ function requestAuctionServer(command) {
       if (end < 0) return;
       try {
         const result = JSON.parse(reply.slice(0, end));
+        if (shown) demoLog('Java', 'Node', 'TCP', result.type, `${summary(result)} (${Date.now() - started}ms)`.trim());
         socket.end();
         resolve(result);
       } catch (error) { socket.destroy(error); }
@@ -866,6 +878,7 @@ async function socketUserId(socket) {
     const { data, error } = await createPublicClient().auth.getUser(socket.accessToken);
     if (error || !data.user) return null;
     socket.userId = data.user.id;
+    if (data.user.user_metadata?.nickname) socket.demoName = `${data.user.user_metadata.nickname} 화면`;
     return socket.userId;
   } catch {
     return null;
@@ -960,15 +973,29 @@ function watch(socket, productId, viewer) {
   reportViewers();
 }
 
+let demoBrowsers = 0;
 webSockets.on('connection', (socket, request) => {
   clients.add(socket);
+  if (demoLogOn) {
+    // 시연용 통신 로그: name the browser, and log every message this server pushes to it.
+    socket.demoName = `브라우저#${++demoBrowsers}`;
+    const send = socket.send.bind(socket);
+    socket.send = (data, ...rest) => {
+      try { const message = JSON.parse(data); demoLog('Node', socket.demoName, 'WebSocket', message.type, summary(message)); }
+      catch { /* Not JSON: nothing to show. */ }
+      return send(data, ...rest);
+    };
+  }
   socket.viewer = randomUUID();
   socket.send(JSON.stringify({ type: 'CONNECTED', service: 'eclipse-market-web' }));
   socket.on('message', data => {
     if (data.length > 200) return;
     try {
       const message = JSON.parse(data.toString('utf8'));
-      if (message.type === 'WATCH') watch(socket, Number(message.productId), message.viewer);
+      if (message.type === 'WATCH') {
+        demoLog(socket.demoName || '브라우저', 'Node', 'WebSocket', 'WATCH', message.productId ? `productId=${message.productId}` : '(경매 화면에서 나감)');
+        watch(socket, Number(message.productId), message.viewer);
+      }
     } catch { /* Ignore malformed messages. */ }
   });
   socket.on('close', () => {
@@ -983,6 +1010,7 @@ webSockets.on('connection', (socket, request) => {
 // Events the Java server pushes on its own (not replies to a request), routed to the right browsers.
 // They may come from either team member's server: Java shares them through the database channel.
 function routeAuctionEvent(event) {
+  if (event.type !== 'VIEWERS') demoLog('Java', 'Node', 'TCP', `이벤트 ${event.type}`, summary(event));
   if (event.type === 'BID_ACCEPTED') {
     // Everyone sees the new bid; only the bidder's own screens get mine=true. The account id stays here.
     const { bidderId, ...publicEvent } = event;
