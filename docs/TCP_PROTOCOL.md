@@ -136,7 +136,7 @@ Java 서버의 타이머 스레드(`TimerThread`)가 1초마다 `status='OPEN'`�
 
 ## 두더지 이벤트 기록 확인
 
-브라우저가 게임을 그리지만, 단계 시작과 클리어는 모두 Java 서버가 `mole_runs` 표로 확인합니다. 두더지는 정해진 간격으로만 나오므로 단계마다 최소 시간 `(잡아야 할 수 - 1) × 간격 × 0.9`가 있고(5단계 합계 약 42초), 이보다 빠른 클리어는 거절합니다. 단계 수와 간격은 `frontend/mole-game.js`의 `STAGE_CONFIG`와 같아야 합니다.
+브라우저가 게임을 그리지만, 단계 시작과 클리어는 모두 Java 서버가 `mole_runs` 표로 확인합니다. 두더지는 정해진 간격으로만 나오므로 단계마다 최소 시간 `(잡아야 할 수 - 1) × 간격 × 0.9`가 있고(5단계 합계 약 42초), 이보다 빠른 클리어는 거절합니다. 단계 수와 간격은 `frontend/js/mole-game.js`의 `STAGE_CONFIG`와 같아야 합니다.
 
 - `MOLE_START`: `requestId`, `userId`. 웹 서버가 오늘의 참여(`mole_event_entries`)를 기록한 뒤 보냅니다. 1단계 타이머를 시작합니다. 거절: `No entry today`, `Already played today`.
 - `MOLE_STAGE_START`: `requestId`, `userId`, `stage`(2~5). 앞 단계가 인정된 뒤에만 시작됩니다. 거절: `Stage not ready`.

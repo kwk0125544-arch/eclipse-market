@@ -14,7 +14,8 @@ const emoticonEyes = (() => {
     happy: emoticonLine('M-18-2q5-6 10 0M8-2q5-6 10 0'),
     sad: dots + emoticonLine('M-18-10l8-3M18-10l-8-3', white, 2.6),
     fierce: dots + emoticonLine('M-19-11l10 4M19-11l-10 4', white, 2.8),
-    look: `<circle cx="-13" cy="-3" r="5" fill="${white}"/><circle cx="13" cy="-3" r="5" fill="${white}"/><circle cx="-11.5" cy="-4.5" r="2.2" fill="${ink}"/><circle cx="14.5" cy="-4.5" r="2.2" fill="${ink}"/>`
+    look: `<circle cx="-13" cy="-3" r="5" fill="${white}"/><circle cx="13" cy="-3" r="5" fill="${white}"/>` +
+      `<circle cx="-11.5" cy="-4.5" r="2.2" fill="${ink}"/><circle cx="14.5" cy="-4.5" r="2.2" fill="${ink}"/>`
   };
 })();
 
@@ -35,7 +36,8 @@ const emoticonProps = (() => {
     done: `<circle r="15" fill="${red}"/>${emoticonLine('M-7 0l5 5 9-10', white, 3.2)}`,
     thanks: `<path d="${heart}" fill="${red}"/>`,
     bid: `<g transform="rotate(-40)"><rect x="-12" y="-14" width="24" height="11" rx="2.5" fill="${soft}" stroke="${ink}" stroke-width="2.4"/>${emoticonLine('M0-3V16', ink, 3)}</g>`,
-    win: `<path d="M-16 11L-18-9l10 7L0-14l8 12 10-7-2 20z" fill="${red}" stroke="${red}" stroke-width="2" stroke-linejoin="round"/><circle cx="0" cy="3" r="2.6" fill="${white}"/>`,
+    win: `<path d="M-16 11L-18-9l10 7L0-14l8 12 10-7-2 20z" fill="${red}" stroke="${red}" stroke-width="2" stroke-linejoin="round"/>` +
+      `<circle cx="0" cy="3" r="2.6" fill="${white}"/>`,
     lose: `<path d="${heart}" fill="${soft}" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round"/>${emoticonLine('M0-8l-4 7 7 3-4 7', red, 2.4)}`,
     again: emoticonLine('M-11 3L0-8l11 11', red, 3.6) + emoticonLine('M-11 14L0 3l11 11', ink, 2.8)
   };
@@ -85,12 +87,16 @@ function moleEmoticonArt(emoticon) {
     + faces.eyes + faces.mouth
     + '<ellipse cx="50" cy="55.5" rx="7.5" ry="5.8" fill="#f2899a"/><ellipse cx="48" cy="53.8" rx="2.4" ry="1.5" fill="#fff" opacity=".6"/>'
     + faces.extra
-    + `<text x="50" y="114" text-anchor="middle" font-size="12.5" font-weight="700" fill="${EMOTICON_COLORS.ink}">${emoticon.label}</text></svg>`;
+    + (`<text x="50" y="114" text-anchor="middle" font-size="12.5" font-weight="700" fill="${EMOTICON_COLORS.ink}">${emoticon.label}</text>` +
+      `</svg>`);
 }
 
 function emoticonArt(emoticon) {
   if (emoticon.group === '두더지') return moleEmoticonArt(emoticon);
-  return `<svg class="emoticon-art" viewBox="0 0 100 118" role="img" aria-label="${emoticon.label}"><path d="M41.99 14.2A40 40 0 1 0 83.63 67.56A34.8 34.8 0 0 1 41.99 14.2Z" fill="${EMOTICON_COLORS.red}"/><g transform="translate(30 64) rotate(42)">${emoticonEyes[emoticon.eyes]}${emoticonMouths[emoticon.mouth]}</g><g transform="translate(69 34)">${emoticonProps[emoticon.id]}</g><text x="50" y="112" text-anchor="middle" font-size="12.5" font-weight="700" fill="${EMOTICON_COLORS.ink}">${emoticon.label}</text></svg>`;
+  return `<svg class="emoticon-art" viewBox="0 0 100 118" role="img" aria-label="${emoticon.label}"><path d="M41.99 14.2A40 40 0 1 0 83.63 67.56A34.8 34.8 0 0 1 41.99 14.2Z" fill="${EMOTICON_COLORS.red}"/>` +
+    `<g transform="translate(30 64) rotate(42)">${emoticonEyes[emoticon.eyes]}${emoticonMouths[emoticon.mouth]}</g>` +
+    `<g transform="translate(69 34)">${emoticonProps[emoticon.id]}</g><text x="50" y="112" text-anchor="middle" font-size="12.5" font-weight="700" fill="${EMOTICON_COLORS.ink}">${emoticon.label}</text>` +
+    `</svg>`;
 }
 
 const isEmoticonCode = text => /^\[EMOTICON:[\w-]{1,40}\]$/.test(text);
@@ -107,7 +113,9 @@ function emoticonTray(open) {
   const unlocked = typeof moleEmoticonsUnlocked === 'function' && moleEmoticonsUnlocked();
   const groups = ['거래', '경매', '두더지'].map(group => {
     const locked = group === '두더지' && !unlocked;
-    return `<div class="emoticon-group${locked ? ' locked' : ''}"><p>${group}${locked ? ' <small>🔒 두더지 이벤트를 클리어하면 열려요</small>' : ''}</p><div class="emoticon-grid">${EMOTICONS.filter(emoticon => emoticon.group === group).map(emoticon => `<button type="button" data-action="send-emoticon" data-emoticon="${emoticon.id}" aria-label="${emoticon.label} 보내기${locked ? ' (잠김)' : ''}">${emoticonArt(emoticon)}</button>`).join('')}</div></div>`;
+    return `<div class="emoticon-group${locked ? ' locked' : ''}"><p>${group}${locked ? ' <small>🔒 두더지 이벤트를 클리어하면 열려요</small>' : ''}</p>` +
+      `<div class="emoticon-grid">${EMOTICONS.filter(emoticon => emoticon.group === group).map(emoticon => `<button type="button" data-action="send-emoticon" data-emoticon="${emoticon.id}" aria-label="${emoticon.label} 보내기${locked ? ' (잠김)' : ''}">${emoticonArt(emoticon)}</button>`).join('')}</div>` +
+      `</div>`;
   });
   return `<div class="emoticon-tray" id="emoticon-tray" ${open ? '' : 'hidden'}>${groups.join('')}</div>`;
 }

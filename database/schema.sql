@@ -245,3 +245,45 @@ $$;
 revoke all on function public.create_listing(text, text, text, text, text, numeric, numeric, integer, text) from public;
 grant execute on function public.create_listing(text, text, text, text, text, numeric, numeric, integer, text) to authenticated;
 
+
+-- 상품 사진 저장소(Supabase Storage): 5MB 이하 사진만, 각자 자기 폴더에만 올리고 고칠 수 있다.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'product-images',
+  'product-images',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "members upload own product images" on storage.objects;
+create policy "members upload own product images" on storage.objects
+for insert to authenticated
+with check (
+  bucket_id = 'product-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);
+
+drop policy if exists "members update own product images" on storage.objects;
+create policy "members update own product images" on storage.objects
+for update to authenticated
+using (
+  bucket_id = 'product-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+)
+with check (
+  bucket_id = 'product-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);
+
+drop policy if exists "members delete own product images" on storage.objects;
+create policy "members delete own product images" on storage.objects
+for delete to authenticated
+using (
+  bucket_id = 'product-images'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+);

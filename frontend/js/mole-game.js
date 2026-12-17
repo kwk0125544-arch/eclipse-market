@@ -91,10 +91,16 @@
       };
       const [icon, title, text] = screens[mode] || screens.intro;
       const action = screenButton();
-      root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${icon}</span><p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>${action}<div class="mole-notice" role="status" hidden></div></section>`;
+      root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${icon}</span>` +
+        `<p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>${action}<div class="mole-notice" role="status" hidden>` +
+        `</div></section>`;
       return;
     }
-    root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b></span><span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b></span></div><div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%"></span></div><p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p><div class="mole-board" aria-label="두더지 구멍 9개">${Array.from({ length: 9 }, (_, i) => `<button type="button" class="mole-hole${i === active ? ' up' : ''}${i === active && hit ? ' hit' : ''}" data-hole="${i}" aria-label="${i === active ? bomb ? '폭탄' : '두더지' : '빈 구멍'}">${i === active ? bomb ? '💣' : `<span class="mole-pit">${mole(hit)}</span>` : ''}</button>`).join('')}</div><div class="mole-notice" role="status" hidden></div></section>`;
+    root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b>` +
+      `</span><span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b>` +
+      `</span></div><div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%">` +
+      `</span></div><p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p><div class="mole-board" aria-label="두더지 구멍 9개">${Array.from({ length: 9 }, (_, i) => `<button type="button" class="mole-hole${i === active ? ' up' : ''}${i === active && hit ? ' hit' : ''}" data-hole="${i}" aria-label="${i === active ? bomb ? '폭탄' : '두더지' : '빈 구멍'}">${i === active ? bomb ? '💣' : `<span class="mole-pit">${mole(hit)}</span>` : ''}</button>`).join('')}</div>` +
+      `<div class="mole-notice" role="status" hidden></div></section>`;
   };
   const endStage = async success => {
     clearTimers();
@@ -236,7 +242,7 @@
     view();
     notice(bomb ? '-2 💣' : '+1!');
   };
-  // app.js가 이벤트 화면을 열 때 mount, 다른 화면으로 갈 때 cleanup을 부른다.
+  // main.js의 render()가 이벤트 화면을 열 때 mount, 다른 화면으로 갈 때 cleanup을 부른다.
   window.MoleGame = {
     STAGE_CONFIG,
     mount(container) {
