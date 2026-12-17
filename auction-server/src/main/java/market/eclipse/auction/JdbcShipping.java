@@ -8,17 +8,32 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 final class JdbcShipping {
-    record Address(String recipient, String phone, String postcode, String address, String detail, String request) {
-        Address {
-            recipient = clean(recipient);
-            phone = clean(phone).replaceAll("[\\s-]", "");
-            postcode = clean(postcode);
-            address = clean(address);
-            detail = clean(detail);
-            request = clean(request);
+    static class Address {
+        String recipient;
+        String phone;
+        String postcode;
+        String address;
+        String detail;
+        String request;
+
+        Address(String recipient, String phone, String postcode, String address, String detail, String request) {
+            this.recipient = clean(recipient);
+            this.phone = clean(phone).replaceAll("[\\s-]", "");
+            this.postcode = clean(postcode);
+            this.address = clean(address);
+            this.detail = clean(detail);
+            this.request = clean(request);
+        }
+
+        boolean sameAs(Address other) {
+            if (other == null) {
+                return false;
+            }
+            return recipient.equals(other.recipient) && phone.equals(other.phone)
+                    && postcode.equals(other.postcode) && address.equals(other.address)
+                    && detail.equals(other.detail) && request.equals(other.request);
         }
 
         private static String clean(String text) {
@@ -37,9 +52,9 @@ final class JdbcShipping {
         }
     }
 
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcShipping(Consumer<Map<String, Object>> events) {
+    JdbcShipping(EventSender events) {
         this.events = events;
     }
 
@@ -80,7 +95,9 @@ final class JdbcShipping {
         catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid user"); }
         if (!address.valid()) return reject(requestId, "Invalid address");
 
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 long transactionId;
@@ -117,16 +134,16 @@ final class JdbcShipping {
                 if (!paid) { connection.rollback(); return reject(requestId, "Address before payment"); }
 
                 Address before = find(connection, transactionId);
-                if (address.equals(before)) { connection.rollback(); return saved(requestId, "SAME"); }
+                if (address.sameAs(before)) { connection.rollback(); return saved(requestId, "SAME"); }
                 try (PreparedStatement upsert = connection.prepareStatement(
                         "insert into public.shipping_addresses(transaction_id, recipient, phone, postcode, address, detail, request) "
                         + "values (?, ?, ?, ?, ?, ?, ?) on conflict (transaction_id) do update set recipient = excluded.recipient, "
                         + "phone = excluded.phone, postcode = excluded.postcode, address = excluded.address, "
                         + "detail = excluded.detail, request = excluded.request, updated_at = now()")) {
                     upsert.setLong(1, transactionId);
-                    upsert.setString(2, address.recipient()); upsert.setString(3, address.phone());
-                    upsert.setString(4, address.postcode()); upsert.setString(5, address.address());
-                    upsert.setString(6, address.detail()); upsert.setString(7, address.request());
+                    upsert.setString(2, address.recipient); upsert.setString(3, address.phone);
+                    upsert.setString(4, address.postcode); upsert.setString(5, address.address);
+                    upsert.setString(6, address.detail); upsert.setString(7, address.request);
                     upsert.executeUpdate();
                 }
                 boolean first = before == null;
@@ -138,12 +155,16 @@ final class JdbcShipping {
                                 : "✏️ 구매자가 배송지를 수정했어요.\n상품을 보내기 전에 위쪽의 '배송지 보기'에서 바뀐 배송지를 다시 확인해 주세요.");
                 connection.commit();
 
-                notices.forEach(events);
+                for (Map<String, Object> event : notices) {
+
+                    events.send(event);
+
+                }
                 Map<String, Object> trade = new HashMap<>();
                 trade.put("type", "TRADE_UPDATED");
                 trade.put("productId", productId);
                 trade.put("memberIds", members);
-                events.accept(trade);
+                events.send(trade);
                 JdbcNotifications.aboutProduct(seller, first ? "SHIPPING" : "SHIPPING_EDITED", productId,
                         first ? "{title} 구매자가 배송지를 입력했어요. 채팅방에서 확인해 주세요."
                                 : "{title} 구매자가 배송지를 수정했어요. 상품을 보내기 전에 바뀐 배송지를 다시 확인해 주세요.",
@@ -155,6 +176,8 @@ final class JdbcShipping {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 }

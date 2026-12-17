@@ -61,7 +61,7 @@ DB 경로는 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`가 로컬 `.en
     {"type":"SUBSCRIBE","requestId":"...","source":"web-server"}
     {"type":"SUBSCRIBED","requestId":"..."}
 
-Java 서버의 `ScheduledExecutorService`가 1초마다 `status='OPEN'`이고 `ends_at`이 지난 경매를 찾습니다. 경매마다 하나의 트랜잭션에서 입찰과 같은 `auctions` 행을 `FOR UPDATE`로 잠근 뒤 상태와 마감 시각을 다시 확인합니다. 그래서 마감 직전 입찰로 시간이 연장되었거나 이미 마감된 경매는 건너뜁니다.
+Java 서버의 타이머 스레드(`TimerThread`)가 1초마다 `status='OPEN'`이고 `ends_at`이 지난 경매를 찾습니다. 경매마다 하나의 트랜잭션에서 입찰과 같은 `auctions` 행을 `FOR UPDATE`로 잠근 뒤 상태와 마감 시각을 다시 확인합니다. 그래서 마감 직전 입찰로 시간이 연장되었거나 이미 마감된 경매는 건너뜁니다.
 
 - 입찰이 없으면 `auctions.status`를 `EXPIRED`로 바꿉니다.
 - 입찰이 있으면 최고가(같은 금액이면 먼저 들어온 입찰) 입찰자를 낙찰자로 정하고, 한 트랜잭션 안에서 `auctions`(`SOLD`, `winner_id`), `products`(`SOLD`), `transactions` 행, `PRIVATE_TRADE` 채팅방과 판매자·낙찰자 멤버를 저장합니다.

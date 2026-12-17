@@ -8,15 +8,14 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 final class JdbcProducts {
     private static final long MAX_PRICE = 10_000_000_000L;
     private static final Set<String> CONDITIONS = Set.of("LIKE_NEW", "GOOD", "USED");
 
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcProducts(Consumer<Map<String, Object>> events) {
+    JdbcProducts(EventSender events) {
         this.events = events;
     }
 
@@ -33,7 +32,13 @@ final class JdbcProducts {
         return result;
     }
 
-    private record Locked(String saleType) {}
+    private static class Locked {
+        String saleType;
+
+        Locked(String saleType) {
+            this.saleType = saleType;
+        }
+    }
 
     private static Object lockEditable(Connection connection, long productId, UUID user) throws SQLException {
         String saleType;
@@ -74,12 +79,17 @@ final class JdbcProducts {
             return reject(requestId, "Invalid product");
         if (imagePath != null && !imagePath.startsWith(user + "/")) return reject(requestId, "Invalid image");
 
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 Object locked = lockEditable(connection, productId, user);
-                if (locked instanceof String problem) { connection.rollback(); return reject(requestId, problem); }
-                boolean auction = "AUCTION".equals(((Locked) locked).saleType());
+                if (locked instanceof String) {
+                    connection.rollback();
+                    return reject(requestId, (String) locked);
+                }
+                boolean auction = "AUCTION".equals(((Locked) locked).saleType);
                 if (auction && (buyNow == null || buyNow <= price || buyNow > MAX_PRICE)) {
                     connection.rollback();
                     return reject(requestId, "Invalid auction prices");
@@ -106,6 +116,8 @@ final class JdbcProducts {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
         announce("PRODUCT_UPDATED", productId);
         Map<String, Object> result = reply("PRODUCT_UPDATED", requestId);
@@ -116,11 +128,16 @@ final class JdbcProducts {
     Map<String, Object> cancel(String userText, long productId, String requestId) {
         UUID user;
         try { user = UUID.fromString(userText); } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid user"); }
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 Object locked = lockEditable(connection, productId, user);
-                if (locked instanceof String problem) { connection.rollback(); return reject(requestId, problem); }
+                if (locked instanceof String) {
+                    connection.rollback();
+                    return reject(requestId, (String) locked);
+                }
                 try (PreparedStatement product = connection.prepareStatement(
                         "update public.products set status = 'CANCELLED', updated_at = now() where id = ?")) {
                     product.setLong(1, productId); product.executeUpdate();
@@ -136,6 +153,8 @@ final class JdbcProducts {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
         announce("PRODUCT_REMOVED", productId);
         Map<String, Object> result = reply("PRODUCT_REMOVED", requestId);
@@ -147,26 +166,29 @@ final class JdbcProducts {
         UUID user;
         try { user = UUID.fromString(userText); } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid user"); }
         Map<String, Object> event = new HashMap<>();
-        try (Connection connection = Db.connect();
-             PreparedStatement query = connection.prepareStatement(
-                     "select seller_id, status, sale_type, title, created_at > now() - interval '2 minutes' "
-                     + "from public.products where id = ?")) {
-            query.setLong(1, productId);
-            try (ResultSet row = query.executeQuery()) {
-                if (!row.next()) return reject(requestId, "Product not found");
-                if (!user.equals(row.getObject(1, UUID.class))) return reject(requestId, "Not your product");
-                if (!"OPEN".equals(row.getString(2))) return reject(requestId, "Product closed");
-                if (!row.getBoolean(5)) return reject(requestId, "Too late to announce");
-                event.put("saleType", row.getString(3));
-                event.put("title", row.getString(4));
+        Connection connection = null;
+        try {
+            connection = Db.connect();
+            try (PreparedStatement query = connection.prepareStatement( "select seller_id, status, sale_type, title, created_at > now() - interval '2 minutes' " + "from public.products where id = ?")) {
+                query.setLong(1, productId);
+                try (ResultSet row = query.executeQuery()) {
+                    if (!row.next()) return reject(requestId, "Product not found");
+                    if (!user.equals(row.getObject(1, UUID.class))) return reject(requestId, "Not your product");
+                    if (!"OPEN".equals(row.getString(2))) return reject(requestId, "Product closed");
+                    if (!row.getBoolean(5)) return reject(requestId, "Too late to announce");
+                    event.put("saleType", row.getString(3));
+                    event.put("title", row.getString(4));
+                }
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
         event.put("type", "PRODUCT_CREATED");
         event.put("productId", productId);
         event.put("sellerId", user.toString());
-        events.accept(event);
+        events.send(event);
         Map<String, Object> result = reply("PRODUCT_ANNOUNCED", requestId);
         result.put("productId", productId);
         return result;
@@ -176,6 +198,6 @@ final class JdbcProducts {
         Map<String, Object> event = new HashMap<>();
         event.put("type", type);
         event.put("productId", productId);
-        events.accept(event);
+        events.send(event);
     }
 }

@@ -37,7 +37,10 @@ final class DemoLog {
     }
 
     static void reply(Object answer, long millis) {
-        if (!ON || !(answer instanceof Map<?, ?> map)) return;
+        if (!ON || !(answer instanceof Map)) {
+            return;
+        }
+        Map<?, ?> map = (Map<?, ?>) answer;
         String type = String.valueOf(map.get("type"));
         if (QUIET.contains(type)) return;
         Map<String, Object> fields = pick(map);
@@ -56,7 +59,9 @@ final class DemoLog {
         Map<String, Object> fields = new LinkedHashMap<>();
         for (String key : SHOWN) {
             Object value = map.get(key);
-            if (value instanceof Map<?, ?> nested) value = nested.get("content");
+            if (value instanceof Map) {
+                value = ((Map<?, ?>) value).get("content");
+            }
             if (value == null || value instanceof Map || value instanceof List || String.valueOf(value).isEmpty()) continue;
             String text = String.valueOf(value);
             fields.put(key, text.length() > 28 ? text.substring(0, 28) + "…" : text);
@@ -66,7 +71,12 @@ final class DemoLog {
 
     private static synchronized void write(String from, String to, String what, Map<String, Object> fields) {
         StringBuilder detail = new StringBuilder();
-        fields.forEach((key, value) -> detail.append(detail.length() == 0 ? "" : " ").append(key).append('=').append(value));
+        for (Map.Entry<String, Object> field : fields.entrySet()) {
+            if (detail.length() > 0) {
+                detail.append(" ");
+            }
+            detail.append(field.getKey()).append('=').append(field.getValue());
+        }
         String thread = Thread.currentThread().getName();
         System.out.printf("%s  [%s → %s] %-28s %s  (%s)%n", LocalTime.now().format(CLOCK), from, to, what, detail, thread);
         if (FILE.isEmpty()) return;

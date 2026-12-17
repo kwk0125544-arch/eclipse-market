@@ -31,7 +31,38 @@ const icons = {
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.grid}</svg>`;
 const money = value => new Intl.NumberFormat('ko-KR').format(value);
-const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const htmlEscapes = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+function escapeHtml(value) {
+  if (value === undefined || value === null) value = '';
+  return String(value).replace(/[&<>"']/g, char => htmlEscapes[char]);
+}
+function valueOr(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  return value;
+}
+function removeElement(parent, selector) {
+  const element = parent.querySelector(selector);
+  if (element) element.remove();
+}
+function openRoomId() {
+  const form = document.querySelector('#chat-form');
+  if (!form) return undefined;
+  return form.dataset.id;
+}
+function myUserId() {
+  if (!signedInUser) return undefined;
+  return signedInUser.id;
+}
+function formToObject(form) {
+  const result = {};
+  for (const [key, value] of new FormData(form)) result[key] = value;
+  return result;
+}
+function reviewText() {
+  const box = document.querySelector('#review-text');
+  if (!box) return '';
+  return box.value || '';
+}
 const timeLabel = value => new Date(value).toLocaleTimeString('ko-KR', {hour:'2-digit',minute:'2-digit',hour12:false});
 const categories = [
   ['전체','grid'],['디지털·가전','headphones'],['의류','shirt'],['신발','shoe'],
@@ -58,10 +89,10 @@ let myActivity = { bidProductIds: [], wonProductIds: [] };
 function readState() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved?.version === 1 && Array.isArray(saved.products) && Array.isArray(saved.chats)) {
+    if (saved && saved.version === 1 && Array.isArray(saved.products) && Array.isArray(saved.chats)) {
       return { version: 1, products: saved.products.filter(product => product.remote), chats: saved.chats.filter(chat => chat.remote) };
     }
-  } catch { }
+  } catch (e) { }
   return { version: 1, products: [], chats: [] };
 }
 let state = readState();
@@ -71,6 +102,7 @@ function fromApiProduct(row) {
   const auctionData = Array.isArray(row.auctions) ? row.auctions[0] : row.auctions;
   const sellerProfile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
   const auction = row.sale_type === 'AUCTION';
+  const auctionInfo = auctionData || {};
   return {
     id: `db-${row.id}`,
     databaseId: row.id,
@@ -79,21 +111,21 @@ function fromApiProduct(row) {
     category: row.category,
     condition: conditionLabels[row.condition_grade] || row.condition_grade,
     description: row.description,
-    price: Number(auctionData?.current_price ?? row.price),
-    startPrice: Number(auctionData?.start_price ?? row.price),
-    buyNow: auctionData?.buy_now_price == null ? null : Number(auctionData.buy_now_price),
-    increment: Number(auctionData?.bid_increment ?? 5000),
+    price: Number(valueOr(auctionInfo.current_price, row.price)),
+    startPrice: Number(valueOr(auctionInfo.start_price, row.price)),
+    buyNow: auctionInfo.buy_now_price == null ? null : Number(auctionInfo.buy_now_price),
+    increment: Number(valueOr(auctionInfo.bid_increment, 5000)),
     type: auction ? 'auction' : 'sale',
     image: row.image_url || 'assets/placeholder.svg',
     sellerId: row.seller_id,
-    seller: row.seller_id === signedInUser?.id ? '나' : (sellerProfile?.nickname || '이클립스 판매자'),
+    seller: row.seller_id === myUserId() ? '나' : ((sellerProfile && sellerProfile.nickname) || '이클립스 판매자'),
     sellerRating: row.seller_rating || null,
     bumpedAt: row.bumped_at ? new Date(row.bumped_at).getTime() : null,
     highlightUntil: row.highlight_until ? new Date(row.highlight_until).getTime() : null,
-    status: String(auctionData?.status ?? row.status).toLowerCase(),
+    status: String(valueOr(auctionInfo.status, row.status)).toLowerCase(),
     createdAt: new Date(row.created_at).getTime(),
-    endsAt: auctionData?.ends_at ? new Date(auctionData.ends_at).getTime() : null,
-    bids: [], count: Number(auctionData?.version ?? 0), version: Number(auctionData?.version ?? 0),
+    endsAt: auctionInfo.ends_at ? new Date(auctionInfo.ends_at).getTime() : null,
+    bids: [], count: Number(valueOr(auctionInfo.version, 0)), version: Number(valueOr(auctionInfo.version, 0)),
     views: Number(row.view_count || 0), likes: 0, antiSniping: true,
     buyer: row.is_buyer ? '나' : null
   };
@@ -111,7 +143,7 @@ async function loadRemoteFavorites() {
   const reply = await fetch('/api/favorites').then(response => response.ok ? response.json() : null).catch(() => null);
   if (!reply) return;
   remoteLikes = new Set((reply.mine || []).map(id => `db-${id}`));
-  for (const product of state.products) product.likes = Number(reply.counts?.[product.databaseId] || 0);
+  for (const product of state.products) product.likes = Number((reply.counts && reply.counts[product.databaseId]) || 0);
 }
 async function toggleRemoteLike(product) {
   if (!requireLogin('찜하려면 먼저 로그인해 주세요.')) return;
@@ -129,7 +161,7 @@ async function toggleRemoteLike(product) {
     if (!response.ok) throw new Error('favorite failed');
     const result = await response.json();
     show(result.liked, Number(result.count));
-  } catch {
+  } catch (e) {
     show(wasLiked, (product.likes || 0) + (wasLiked ? 1 : -1));
     toast('찜을 저장하지 못했어요.');
   }
@@ -148,7 +180,7 @@ async function loadRemoteProducts() {
   const remoteProducts = result.products.map(fromApiProduct);
   if (signedInUser) {
     const mine = await fetch('/api/me/products').then(reply => reply.ok ? reply.json() : null).catch(() => null);
-    for (const row of mine?.products || []) {
+    for (const row of (mine && mine.products) || []) {
       if (!remoteProducts.some(product => product.databaseId === row.id)) remoteProducts.push(fromApiProduct(row));
     }
   }
@@ -160,7 +192,7 @@ async function loadRemoteProducts() {
 }
 function save() {
   try { localStorage.setItem(storageKey,JSON.stringify(state)); }
-  catch { toast('브라우저 저장 공간이 부족해 이번 변경은 새로고침 시 사라질 수 있어요.'); }
+  catch (e) { toast('브라우저 저장 공간이 부족해 이번 변경은 새로고침 시 사라질 수 있어요.'); }
 }
 function toast(message) {
   const element = document.querySelector('#toast');
@@ -195,18 +227,18 @@ function showAuthForm(mode, message = '') {
 }
 
 function setAccount(user) {
-  const changedUser = signedInUser?.id !== user?.id;
+  const changedUser = myUserId() !== (user ? user.id : undefined);
   signedInUser = user;
   const button = document.querySelector('#account-button');
   button.hidden = false;
   button.textContent = user ? '계정' : '로그인';
   button.dataset.action = user ? 'auth-account' : 'auth-login';
-  void loadRemoteProducts().catch(() => {});
+  loadRemoteProducts().catch(() => {});
   if (changedUser) {
     alerts = { items: [], unread: 0 };
     showAlertBadge();
   }
-  void loadAlerts();
+  loadAlerts();
   if (changedUser) {
     remoteLikes = new Set();
     myActivity = { bidProductIds: [], wonProductIds: [] };
@@ -222,8 +254,8 @@ function setAccount(user) {
     if (['chat', 'likes', 'notifications'].includes(route()[0])) render();
   }
   if (user) {
-    void loadRemoteChats();
-    void loadMyActivity(user.id);
+    loadRemoteChats();
+    loadMyActivity(user.id);
   }
   if (changedUser) restartLiveConnection();
 }
@@ -233,10 +265,10 @@ async function loadMyActivity(userId) {
     const response = await fetch('/api/me/activity');
     if (!response.ok) return;
     const result = await response.json();
-    if (signedInUser?.id !== userId) return;
+    if (myUserId() !== userId) return;
     myActivity = result;
     if (route()[0] === 'my') render();
-  } catch { }
+  } catch (e) { }
 }
 
 let chatChanges = 0;
@@ -247,18 +279,20 @@ function showChatDot() {
   dot.parentElement.setAttribute('aria-label', unread ? `채팅, 안 읽은 메시지 ${unread}개` : '채팅');
 }
 function shownRoomId() {
-  if (route()[0] !== 'chat' || document.hidden || !document.querySelector('#messages')?.getClientRects().length) return null;
-  return document.querySelector('#chat-form')?.dataset.id || null;
+  const messages = document.querySelector('#messages');
+  if (route()[0] !== 'chat' || document.hidden || !messages || !messages.getClientRects().length) return null;
+  return openRoomId() || null;
 }
 function markRoomRead(room) {
-  if (!signedInUser || !room?.unread || !state.chats.includes(room) || shownRoomId() !== room.id) return;
-  const newest = Math.max(0, ...room.messages.map(message => Number(message.id) || 0));
+  if (!signedInUser || !room || !room.unread || !state.chats.includes(room) || shownRoomId() !== room.id) return;
+  let newest = 0;
+  for (const message of room.messages) newest = Math.max(newest, Number(message.id) || 0);
   if (!newest || newest < (room.lastId || 0)) return;
   const count = room.unread;
   room.unread = 0;
   chatChanges += 1;
   save(); showChatDot();
-  document.querySelector(`[data-unread="${room.id}"]`)?.remove();
+  removeElement(document, `[data-unread="${room.id}"]`);
   fetch(`/api/chat/rooms/${room.databaseId}/read`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId: newest })
   }).then(response => { if (!response.ok) throw new Error('read failed'); })
@@ -266,37 +300,40 @@ function markRoomRead(room) {
 }
 async function loadRemoteChats() {
   try {
-    const userId = signedInUser?.id;
+    const userId = myUserId();
     let rooms, started, tries = 0;
     do {
       started = chatChanges;
       const response = await fetch('/api/chat/rooms');
       if (!response.ok) return;
       ({ rooms } = await response.json());
-      if (signedInUser?.id !== userId) return;
+      if (myUserId() !== userId) return;
     } while (started !== chatChanges && ++tries < 3);
-    const remote = rooms.map(row => ({
+    const remote = rooms.map(row => {
+      const before = state.chats.find(chat => chat.id === `server-room-${row.id}`);
+      return {
       id: `server-room-${row.id}`, databaseId: Number(row.id), remote: true,
       productId: `db-${row.product_id}`, otherName: row.other_name,
       roomType: row.room_type, title: row.title, price: Number(row.price),
       status: String(row.product_status || 'OPEN').toLowerCase(), hasTrade: Boolean(row.has_trade),
       image: row.image_url || 'assets/placeholder.svg',
-      messages: state.chats.find(chat => chat.id === `server-room-${row.id}`)?.messages || [],
+      messages: (before && before.messages) || [],
       lastMessage: row.last_message || '', lastId: Number(row.last_message_id) || 0, unread: Number(row.unread) || 0
-    }));
+      };
+    });
     state.chats = remote;
     save();
     showChatDot();
     if (route()[0] === 'chat') render();
     const active = remote.find(chat => chat.id === (route()[1] || shownRoomId()));
     if (active) await loadRemoteMessages(active);
-  } catch { }
+  } catch (e) { }
 }
 
 const tradeInfo = new Map();
 const loadingTrade = new Map();
 async function loadTradeInfo(room, again = false) {
-  if (!room?.remote || (loadingTrade.has(room.databaseId) && !again)) return;
+  if (!room || !room.remote || (loadingTrade.has(room.databaseId) && !again)) return;
   const request = {};
   loadingTrade.set(room.databaseId, request);
   try {
@@ -306,9 +343,10 @@ async function loadTradeInfo(room, again = false) {
     if (loadingTrade.get(room.databaseId) !== request) return;
     tradeInfo.set(room.databaseId, info);
     const bar = document.querySelector('#trade-bar');
-    if (bar && document.querySelector('#chat-form')?.dataset.id === room.id) bar.innerHTML = tradeBar(room);
-    if (dialog.open && dialog.querySelector('#shipping-view')?.dataset.room === room.id) showShipping(room.id);
-  } catch { }
+    if (bar && openRoomId() === room.id) bar.innerHTML = tradeBar(room);
+    const shippingView = dialog.querySelector('#shipping-view');
+    if (dialog.open && shippingView && shippingView.dataset.room === room.id) showShipping(room.id);
+  } catch (e) { }
   finally { if (loadingTrade.get(room.databaseId) === request) loadingTrade.delete(room.databaseId); }
 }
 const stars = rating => '★'.repeat(rating) + '☆'.repeat(5 - rating);
@@ -321,7 +359,7 @@ function autoCompleteNote(iso, buyer) {
 }
 function tradeBar(room) {
   const info = tradeInfo.get(room.databaseId);
-  if (!info) { void loadTradeInfo(room); return ''; }
+  if (!info) { loadTradeInfo(room); return ''; }
   const trade = info.trade;
   const product = info.productId;
   if (!trade) return info.canSell
@@ -354,49 +392,52 @@ async function tradeAction(url, body, done, roomId) {
     if (!response.ok) { toast(result.error || '처리하지 못했어요.'); return false; }
     toast(done);
     return true;
-  } catch { toast('서버에 연결할 수 없어요.'); return false; }
+  } catch (e) { toast('서버에 연결할 수 없어요.'); return false; }
   finally { reloadTrade(roomId); }
 }
 function reloadTrade(roomId) {
   tradeInfo.delete(roomId);
   const room = state.chats.find(chat => chat.databaseId === roomId);
-  if (room) void loadTradeInfo(room, true);
+  if (room) loadTradeInfo(room, true);
 }
 const phoneText = digits => /^01\d{8,9}$/.test(digits) ? digits.replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1-$2-$3') : digits;
 function showShipping(roomId, paidProductId = null) {
   const room = state.chats.find(chat => chat.id === roomId);
   const info = room && tradeInfo.get(room.databaseId);
-  const saved = info?.trade?.shipping;
+  let saved = null;
+  if (info && info.trade) saved = info.trade.shipping;
   if (!signedInUser) return;
-  if (info && !info.trade?.canShip) { if (dialog.querySelector('#shipping-view')) dialog.close(); return; }
+  if (info && (!info.trade || !info.trade.canShip)) { if (dialog.querySelector('#shipping-view')) dialog.close(); return; }
   if (info && !info.trade.isBuyer) {
     if (!saved) return;
     openModal(`${modalHeading('배송지')}<div id="shipping-view" data-room="${escapeHtml(roomId)}"><dl class="shipping-info"><dt>받는 분</dt><dd>${escapeHtml(saved.recipient)}</dd><dt>연락처</dt><dd>${escapeHtml(phoneText(saved.phone))}</dd><dt>주소</dt><dd>(${escapeHtml(saved.postcode)}) ${escapeHtml(saved.address)}${saved.detail ? `<br>${escapeHtml(saved.detail)}` : ''}</dd>${saved.request ? `<dt>요청사항</dt><dd>${escapeHtml(saved.request)}</dd>` : ''}</dl></div><p class="note">상품을 보낼 때만 사용해 주세요. 거래가 완료되면 배송지는 더 이상 보이지 않아요.</p>`);
     return;
   }
-  const productId = info?.productId || paidProductId;
+  const productId = (info && info.productId) || paidProductId;
   if (!productId) { toast('거래 정보를 불러오는 중이에요. 잠시 후 다시 눌러 주세요.'); return; }
+  const savedValue = name => (saved ? saved[name] : undefined);
   const input = (label, name, extra, value) => `<label class="field">${label}<input name="${name}" value="${escapeHtml(value || '')}" ${extra}></label>`;
   openModal(`${modalHeading(saved ? '배송지 수정' : '배송지 입력')}${saved ? '' : '<p>결제가 완료됐어요! 상품을 받을 곳을 알려 주세요.</p>'}<form id="shipping-form" class="shipping-form" data-product="${productId}" data-room="${escapeHtml(roomId)}">
-    <div class="form-grid">${input('받는 분', 'recipient', 'required maxlength="40" autocomplete="name" placeholder="예) 홍길동"', saved?.recipient)}${input('연락처', 'phone', 'required type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="예) 010-1234-5678"', phoneText(saved?.phone || ''))}</div>
-    <div class="postcode-row">${input('우편번호', 'postcode', 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" title="숫자 5자리" autocomplete="postal-code" placeholder="숫자 5자리"', saved?.postcode)}<button class="btn" type="button" data-action="find-postcode" aria-expanded="false" aria-controls="postcode-box">우편번호 검색</button></div>
+    <div class="form-grid">${input('받는 분', 'recipient', 'required maxlength="40" autocomplete="name" placeholder="예) 홍길동"', savedValue('recipient'))}${input('연락처', 'phone', 'required type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="예) 010-1234-5678"', phoneText(savedValue('phone') || ''))}</div>
+    <div class="postcode-row">${input('우편번호', 'postcode', 'required inputmode="numeric" pattern="[0-9]{5}" maxlength="5" title="숫자 5자리" autocomplete="postal-code" placeholder="숫자 5자리"', savedValue('postcode'))}<button class="btn" type="button" data-action="find-postcode" aria-expanded="false" aria-controls="postcode-box">우편번호 검색</button></div>
     <div id="postcode-box" class="postcode-box" hidden></div>
-    ${input('주소', 'address', 'required maxlength="200" autocomplete="address-line1" placeholder="도로명 주소 또는 지번 주소"', saved?.address)}
-    ${input('상세주소 (선택)', 'detail', 'maxlength="100" autocomplete="address-line2" placeholder="동·호수 등"', saved?.detail)}
-    ${input('배송 요청사항 (선택)', 'request', 'maxlength="100" autocomplete="off" placeholder="예) 문 앞에 놓아 주세요"', saved?.request)}
+    ${input('주소', 'address', 'required maxlength="200" autocomplete="address-line1" placeholder="도로명 주소 또는 지번 주소"', savedValue('address'))}
+    ${input('상세주소 (선택)', 'detail', 'maxlength="100" autocomplete="address-line2" placeholder="동·호수 등"', savedValue('detail'))}
+    ${input('배송 요청사항 (선택)', 'request', 'maxlength="100" autocomplete="off" placeholder="예) 문 앞에 놓아 주세요"', savedValue('request'))}
     <p class="note">배송지는 이 거래의 판매자와 나만 볼 수 있고, 채팅에는 주소가 표시되지 않아요.<br>거래 완료 전까지 수정할 수 있어요.</p>
     <p class="checkout-error" role="alert"></p>
     <div class="action-row"><button class="btn" type="button" data-action="close">${saved ? '취소' : '나중에 입력'}</button><button class="btn primary" type="submit">배송지 저장</button></div></form>`);
 }
 let postcodeScript = null;
 function loadPostcodeScript() {
-  postcodeScript ||= new Promise((resolve, reject) => {
+  if (postcodeScript) return postcodeScript;
+  postcodeScript = new Promise((resolve, reject) => {
     const script = document.createElement('script');
     const timer = setTimeout(() => fail(), 10000);
     const fail = () => { clearTimeout(timer); script.remove(); postcodeScript = null; reject(new Error('Postcode search unavailable')); };
     script.src = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
     script.onerror = fail;
-    script.onload = () => { if (!window.kakao?.Postcode) return fail(); clearTimeout(timer); resolve(); };
+    script.onload = () => { if (!window.kakao || !window.kakao.Postcode) return fail(); clearTimeout(timer); resolve(); };
     document.head.append(script);
   });
   return postcodeScript;
@@ -430,7 +471,7 @@ async function findPostcode(button) {
         if (form.isConnected) { fillAddress(form, data); closePostcode(form); form.elements.detail.focus(); }
       }
     }).embed(box, { autoClose: false });
-  } catch {
+  } catch (e) {
     if (!form.isConnected) return;
     closePostcode(form);
     error.textContent = '우편번호 검색을 불러오지 못했어요. 우편번호와 주소를 직접 입력해 주세요.';
@@ -451,7 +492,7 @@ function fillAddress(form, data) {
 async function saveShipping(form) {
   const button = form.querySelector('[type="submit"]');
   const error = form.querySelector('[role="alert"]');
-  const address = Object.fromEntries(new FormData(form));
+  const address = formToObject(form);
   if (button.disabled) return;
   if (!/^0\d{8,11}$/.test(address.phone.replace(/[\s-]/g, ''))) {
     error.textContent = '연락처를 다시 확인해 주세요. 예) 010-1234-5678';
@@ -474,7 +515,7 @@ async function saveShipping(form) {
       : result.result === 'EDITED' ? '배송지를 수정했어요. 판매자에게도 알렸어요.' : '배송지를 저장했어요. 판매자에게도 알렸어요.');
     const room = state.chats.find(chat => chat.id === form.dataset.room);
     if (room) reloadTrade(room.databaseId);
-  } catch { error.textContent = '서버에 연결할 수 없어요. 다시 시도해 주세요.'; }
+  } catch (e) { error.textContent = '서버에 연결할 수 없어요. 다시 시도해 주세요.'; }
   finally { if (button.isConnected) button.disabled = false; }
 }
 let reviewRating = 5;
@@ -495,7 +536,7 @@ async function loadSellerReviews(product) {
     box.innerHTML = `<h2>판매자 후기 ${product.sellerRating ? `<span class="stars">★ ${Number(product.sellerRating.average).toFixed(1)}</span> <small>(${product.sellerRating.count})</small>` : ''}</h2>${result.reviews.length
       ? `<ul class="review-list">${result.reviews.map(review => `<li><b class="stars">${stars(review.rating)}</b><p>${escapeHtml(review.content || '(내용 없음)')}</p><small>${escapeHtml(review.buyer)} · ${escapeHtml(review.product)} · ${new Date(review.at).toLocaleDateString('ko-KR')}</small></li>`).join('')}</ul>`
       : '<p class="helper">아직 후기가 없어요. 거래가 끝나면 구매자가 후기를 남길 수 있어요.</p>'}`;
-  } catch { }
+  } catch (e) { }
 }
 let alerts = { items: [], unread: 0 };
 const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳', SHIPPING: '📦', SHIPPING_EDITED: '✏️' };
@@ -511,11 +552,11 @@ async function loadAlerts() {
     const response = await fetch('/api/notifications');
     if (!response.ok) return;
     const loaded = await response.json();
-    if (signedInUser?.id !== userId) return;
+    if (myUserId() !== userId) return;
     alerts = loaded;
     showAlertBadge();
     if (route()[0] === 'notifications') render();
-  } catch { }
+  } catch (e) { }
 }
 let alertsShown = false;
 function greyAlert(link) {
@@ -538,13 +579,16 @@ function renderAlerts() {
   alertsShown = true;
   if (alerts.unread) {
     alerts.unread = 0; showAlertBadge();
-    void fetch('/api/notifications/read', { method: 'POST' }).catch(() => {});
+    fetch('/api/notifications/read', { method: 'POST' }).catch(() => {});
   }
 }
 
 const unsentMessages = new Set();
 function toChatMessage(message) {
-  return { id: message.id, sender: message.kind === 'SYSTEM' ? 'system' : message.sender_id === signedInUser?.id ? 'buyer' : 'seller',
+  let sender = 'seller';
+  if (message.kind === 'SYSTEM') sender = 'system';
+  else if (message.sender_id === myUserId()) sender = 'buyer';
+  return { id: message.id, sender: sender,
     text: message.content, time: new Date(message.created_at).getTime() };
 }
 function addRemoteMessage(message) {
@@ -578,12 +622,13 @@ async function loadRemoteMessages(room) {
     const unsent = room.messages.filter(message => unsentMessages.has(message));
     room.messages = messages.map(toChatMessage);
     if (room.roomType === 'PRIVATE_TRADE') room.messages.unshift({ sender: 'system',
-      text: '거래가 확정되어 판매자와 구매자 전용 거래 채팅방이 열렸어요.', time: room.messages[0]?.time || Date.now() });
-    room.messages.push(...unsent.filter(message => !room.messages.some(saved => saved.id && saved.id === message.serverId)));
+      text: '거래가 확정되어 판매자와 구매자 전용 거래 채팅방이 열렸어요.', time: (room.messages[0] && room.messages[0].time) || Date.now() });
+    const missing = unsent.filter(message => !room.messages.some(saved => saved.id && saved.id === message.serverId));
+    for (const message of missing) room.messages.push(message);
     save();
-    if (route()[0] === 'chat' && document.querySelector('#chat-form')?.dataset.id === room.id) render();
+    if (route()[0] === 'chat' && openRoomId() === room.id) render();
     markRoomRead(room);
-  } catch { toast('대화 내용을 불러올 수 없어요.'); }
+  } catch (e) { toast('대화 내용을 불러올 수 없어요.'); }
 }
 
 let emoticonTrayOpen = false;
@@ -594,7 +639,7 @@ function messageBody(text) {
   return `<p>${escapeHtml(text)}</p>`;
 }
 function sendChatContent(room, content) {
-  void sendRemoteMessage(room, content);
+  sendRemoteMessage(room, content);
 }
 
 async function sendRemoteMessage(room, content) {
@@ -622,7 +667,7 @@ async function sendRemoteMessage(room, content) {
       save();
       if (route()[1] === current.id) render();
     }
-  } catch {
+  } catch (e) {
     waiting.pending = false;
     waiting.failed = true;
     toast('메시지를 보낼 수 없어요.');
@@ -668,7 +713,7 @@ async function submitListing(form) {
     await loadRemoteProducts();
     navigate(`#/product/db-${editing || result.id}`);
     toast(editing ? '상품 정보를 수정했어요.' : '상품이 Supabase에 등록되었어요.');
-  } catch {
+  } catch (e) {
     toast('서버에 연결할 수 없어요. 다시 시도해 주세요.');
   } finally {
     submit.disabled = false;
@@ -685,7 +730,7 @@ async function submitAuth(form) {
     const response = await fetch(`/api/auth/${form.dataset.mode}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.fromEntries(new FormData(form)))
+      body: JSON.stringify(formToObject(form))
     });
     const result = await response.json();
     if (!response.ok) {
@@ -700,7 +745,7 @@ async function submitAuth(form) {
     }
     dialog.close();
     toast('로그인했어요.');
-  } catch {
+  } catch (e) {
     status.textContent = '서버에 연결할 수 없어요. 다시 시도해 주세요.';
   } finally {
     submit.disabled = false;
@@ -726,7 +771,7 @@ function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const hex = Array.from(bytes).map(byte => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 let pendingView = route()[0] === 'product' ? route()[1] : null;
@@ -787,10 +832,9 @@ function productsNotice() {
 }
 function hero() {
   const open = state.products.filter(product => product.status === 'open');
-  const picks = [
-    ...open.filter(product => product.type === 'auction').sort((a, b) => Number(isHot(b)) - Number(isHot(a)) || a.endsAt - b.endsAt),
-    ...open.filter(product => product.type !== 'auction').sort((a, b) => listTime(b) - listTime(a))
-  ].slice(0, 2);
+  const auctions = open.filter(product => product.type === 'auction').sort((a, b) => Number(isHot(b)) - Number(isHot(a)) || a.endsAt - b.endsAt);
+  const sales = open.filter(product => product.type !== 'auction').sort((a, b) => listTime(b) - listTime(a));
+  const picks = auctions.concat(sales).slice(0, 2);
   const art = picks.map(product => `<a class="hero-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.title)}"><small>${product.type === 'auction' ? 'LIVE AUCTION' : 'SECOND HAND'}</small><strong>${money(product.price)}<small style="display:inline;color:inherit"> 원</small></strong></a>`).join('');
   return `<section class="hero" aria-label="이클립스 마켓 소개"><div class="hero-copy"><div class="eyebrow">NEW WAY TO FIND YOUR FAVORITES</div><h1>좋아하는 물건을,<br><em>나만의 가격으로.</em></h1><p>취향을 발견하는 중고거래부터<br>설레는 실시간 경매까지, 이클립스 마켓.</p><a class="text-link" href="#/auction">지금 경매 둘러보기 ${icon('arrow')}</a></div><div class="hero-art"><span class="hero-stamp">지금, 새로운 취향을 발견하세요</span>${art}</div><span class="hero-counter">ECLIPSE MARKET &nbsp; / &nbsp; <b>01</b></span></section>`;
 }
@@ -834,7 +878,11 @@ function renderHome(page) {
 }
 function bidStep(product) {
   const price = Number(product.price) || 0;
-  const tier = price < 1e6 ? 1000 : price < 1e7 ? 10000 : price < 1e8 ? 100000 : price < 1e9 ? 1000000 : 10000000;
+  let tier = 10000000;
+  if (price < 1e6) tier = 1000;
+  else if (price < 1e7) tier = 10000;
+  else if (price < 1e8) tier = 100000;
+  else if (price < 1e9) tier = 1000000;
   return Math.max(Number(product.increment) || 0, tier);
 }
 const isHot = product => product.status === 'open' && (product.highlightUntil || 0) > Date.now();
@@ -842,7 +890,8 @@ const listTime = product => Math.max(product.createdAt || 0, product.bumpedAt ||
 const bidHistory = new Map();
 const loadingHistory = new Set();
 function bidsOf(product) {
-  return bidHistory.get(product.databaseId)?.bids || [];
+  const history = bidHistory.get(product.databaseId);
+  return (history && history.bids) || [];
 }
 function bidsTable(product) {
   const bids = bidsOf(product);
@@ -853,7 +902,8 @@ function bidsTable(product) {
   return `<table class="bid-table"><thead><tr><th>입찰자</th><th>입찰 금액</th><th>시간</th></tr></thead><tbody>${bids.slice(0,7).map(bid=>`<tr><td>${escapeHtml(bid.name)}${bid.mine?' <span class="tag red">나</span>':''}</td><td>${money(bid.amount)}원</td><td>${timeLabel(bid.time)}</td></tr>`).join('')}</tbody></table>`;
 }
 function bidPanel(product) {
-  const people = bidHistory.get(product.databaseId)?.bidderCount;
+  const history = bidHistory.get(product.databaseId);
+  const people = history ? history.bidderCount : undefined;
   return `<h2>입찰 내역 <span class="tag red">${product.count}</span>${people ? `<small class="bid-people">참여 ${people}명</small>` : ''}</h2>${bidsTable(product)}`;
 }
 function showBidPanel(product) {
@@ -871,7 +921,7 @@ async function loadBidHistory(product) {
       bids: reply.bids.map(bid => ({ id: bid.id, name: bid.bidder, mine: bid.mine, amount: Number(bid.amount), time: new Date(bid.at).getTime() }))
     });
     showBidPanel(product);
-  } catch { }
+  } catch (e) { }
   finally { loadingHistory.delete(product.databaseId); }
 }
 function addBidToHistory(event) {
@@ -881,7 +931,7 @@ function addBidToHistory(event) {
   history.bids.unshift({ id: Number(event.bidId), name: event.bidder, mine: Boolean(event.mine),
     amount: Number(event.currentPrice), time: new Date(event.at).getTime() });
   history.bids.sort((a, b) => b.amount - a.amount || b.id - a.id);
-  if (route()[0] === 'product' && route()[1] === product.id) void loadBidHistory(product);
+  if (route()[0] === 'product' && route()[1] === product.id) loadBidHistory(product);
 }
 function renderDetail(id) {
   const product = getProduct(id);
@@ -921,8 +971,8 @@ function renderChat(id) {
   }) : null;
   app.classList.add('chat-page');
   app.innerHTML = `<section class="chat-shell ${room?'has-room':''}"><aside class="chat-sidebar"><h1>채팅</h1><p>취향이 이어지는 대화</p>${chats.length?chats.map(chat=>{
-    const item=getProduct(chat.productId);const last=chat.messages.at(-1);
-    return `<a class="chat-item ${desktopRoom?.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml(item?.image || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.otherName)}</b><p>${escapeHtml(emoticonPreview(last?.text || chat.lastMessage || '대화를 시작해 보세요.'))}</p></div>${chat.unread?`<span class="unread-count" data-unread="${chat.id}" aria-label="안 읽은 메시지 ${chat.unread}개">${chat.unread>99?'99+':chat.unread}</span>`:''}</a>`;
+    const item=getProduct(chat.productId);const last=chat.messages[chat.messages.length - 1];
+    return `<a class="chat-item ${desktopRoom && desktopRoom.id===chat.id?'active':''}" href="#/chat/${chat.id}"><img src="${escapeHtml((item && item.image) || chat.image)}" alt=""><div class="chat-preview"><b>${escapeHtml(chat.otherName)}</b><p>${escapeHtml(emoticonPreview((last && last.text) || chat.lastMessage || '대화를 시작해 보세요.'))}</p></div>${chat.unread?`<span class="unread-count" data-unread="${chat.id}" aria-label="안 읽은 메시지 ${chat.unread}개">${chat.unread>99?'99+':chat.unread}</span>`:''}</a>`;
   }).join(''):emptyState('대화를 시작해 보세요','마음에 드는 상품에서 채팅을 열어보세요.','상품 보기')}</aside>
   <div class="chat-content">${desktopRoom?`<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a><span class="avatar">${escapeHtml(desktopRoom.otherName.slice(0,1))}</span><div><h2>${escapeHtml(desktopRoom.otherName)}</h2><small>${desktopRoom.hasTrade?'거래 전용 대화방':'상품 문의'}</small></div></div>
   <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt=""><div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${{sold:'판매완료',cancelled:'판매 중지',expired:'경매 종료'}[product.status]||'판매 중'} ›</span></a><div class="trade-bar" id="trade-bar">${tradeBar(desktopRoom)}</div>
@@ -961,7 +1011,7 @@ function fillEditForm(product) {
   form.querySelector('[name="duration"]').closest('label').hidden = true;
   form.querySelector('[name="title"]').value = product.title;
   const category = form.querySelector('[name="category"]');
-  if (![...category.options].some(option => option.value === product.category)) category.add(new Option(product.category, product.category));
+  if (!Array.from(category.options).some(option => option.value === product.category)) category.add(new Option(product.category, product.category));
   category.value = product.category;
   form.querySelector('[name="condition"]').value = product.condition;
   form.querySelector('[name="description"]').value = product.description;
@@ -978,7 +1028,7 @@ function fillEditForm(product) {
 }
 async function removeProduct(product) {
   dialog.close();
-  if (!product?.remote || !requireLogin('상품을 내리려면 먼저 로그인해 주세요.')) return;
+  if (!product || !product.remote || !requireLogin('상품을 내리려면 먼저 로그인해 주세요.')) return;
   try {
     const response = await fetch(`/api/products/${product.databaseId}`, { method: 'DELETE' });
     const result = await response.json().catch(() => ({}));
@@ -986,7 +1036,7 @@ async function removeProduct(product) {
     toast('상품을 내렸어요.');
     await loadRemoteProducts();
     navigate('#/my');
-  } catch { toast('서버에 연결할 수 없어요.'); }
+  } catch (e) { toast('서버에 연결할 수 없어요.'); }
 }
 function ownerButtons(product) {
   if (product.type === 'auction' && hasBids(product)) return '<p class="helper">입찰이 들어온 경매는 사기를 막기 위해 수정하거나 내릴 수 없어요.</p>';
@@ -1002,11 +1052,11 @@ async function loadPoints() {
     if (!response.ok) return;
     pointsInfo = await response.json();
     if (['points', 'my', 'product', 'chat'].includes(route()[0])) render();
-  } catch { }
+  } catch (e) { }
   finally { pointsLoading = false; }
 }
 const pointReasons = { MOLE_CLEAR: '두더지 이벤트 클리어', ITEM: '이용권 구매' };
-function moleEmoticonsUnlocked() { return Boolean(pointsInfo?.moleEmoticons); }
+function moleEmoticonsUnlocked() { return Boolean(pointsInfo && pointsInfo.moleEmoticons); }
 function renderPoints() {
   if (!signedInUser) {
     app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>포인트와 이용권을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
@@ -1014,11 +1064,14 @@ function renderPoints() {
   }
   if (!pointsInfo) {
     app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>포인트 정보를 불러오는 중이에요.</p></div>`;
-    void loadPoints();
+    loadPoints();
     return;
   }
   const info = pointsInfo;
-  const itemLabel = ref => info.shop.find(item => ref.startsWith(`${item.id}:`))?.label || '이용권';
+  const itemLabel = ref => {
+    const item = info.shop.find(shopItem => ref.startsWith(`${shopItem.id}:`));
+    return (item && item.label) || '이용권';
+  };
   app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>두더지 이벤트로 모은 포인트로 내 상품을 더 많은 사람에게 보여 주세요.</p></div>
     <section class="points-hero"><div><small>보유 포인트</small><strong>${money(info.balance)}<span>P</span></strong><p>두더지 이벤트를 처음 클리어하면 두더지 이모티콘, 그다음부터는 클리어할 때마다 300P를 받아요.</p></div><a class="btn" href="#/event">🎯 두더지 이벤트 하러 가기</a></section>
     <section class="mole-unlock ${info.moleEmoticons ? 'open' : ''}"><span>${info.moleEmoticons ? '🐹' : '🔒'}</span><div><b>두더지 이모티콘 6종</b><p>${info.moleEmoticons ? '열렸어요! 채팅의 이모티콘 버튼에서 보낼 수 있어요.' : '두더지 이벤트를 처음 클리어하면 무료로 열려요.'}</p></div></section>
@@ -1027,8 +1080,8 @@ function renderPoints() {
     <section class="section"><div class="section-heading"><div><h2>포인트 내역</h2></div></div>${info.history.length ? `<ul class="point-history">${info.history.map(entry => `<li><span>${entry.reason === 'ITEM' ? `${escapeHtml(itemLabel(entry.ref))} 구매` : escapeHtml(pointReasons[entry.reason] || entry.reason)}</span><b class="${entry.amount < 0 ? 'minus' : 'plus'}">${entry.amount > 0 ? '+' : ''}${money(entry.amount)}P</b><time>${new Date(entry.at).toLocaleDateString('ko-KR')} ${timeLabel(entry.at)}</time></li>`).join('')}</ul>` : '<p class="helper">아직 포인트 내역이 없어요.</p>'}</section>`;
 }
 function promoteButtons(product) {
-  if (!pointsInfo) { void loadPoints(); return '<div class="promote-row"><small>이용권 정보를 불러오는 중이에요.</small></div>'; }
-  const count = id => pointsInfo.items?.[id] || 0;
+  if (!pointsInfo) { loadPoints(); return '<div class="promote-row"><small>이용권 정보를 불러오는 중이에요.</small></div>'; }
+  const count = id => (pointsInfo.items && pointsInfo.items[id]) || 0;
   const hot = isHot(product);
   return `<div class="promote-row"><button class="btn" data-action="use-item" data-item="bump" data-product="${product.databaseId}">⬆️ 끌어올리기 <small>보유 ${count('bump')}장</small></button>${product.type==='auction'?`<button class="btn" data-action="use-item" data-item="highlight" data-product="${product.databaseId}">🔥 ${hot?'강조 24시간 연장':'경매 강조 표시'} <small>보유 ${count('highlight')}장</small></button>`:''}</div>${hot?`<p class="helper">🔥 HOT 표시 중 · ${new Date(product.highlightUntil).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}까지</p>`:''}`;
 }
@@ -1040,7 +1093,7 @@ async function useItem(itemId, productId) {
     if (!response.ok) { toast(result.error || '이용권을 쓰지 못했어요.'); if (response.status === 409 && /이용권이 없어요/.test(result.error || '')) navigate('#/points'); return; }
     applyPromotion(result);
     toast(itemId === 'bump' ? '상품을 목록 맨 위로 올렸어요.' : '경매에 24시간 동안 HOT 표시를 달았어요.');
-  } catch { toast('경매 서버에 연결할 수 없어요.'); }
+  } catch (e) { toast('경매 서버에 연결할 수 없어요.'); }
   pointsInfo = null;
   await loadPoints();
   render();
@@ -1059,11 +1112,11 @@ async function pointAction(url, body, done) {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) { toast(result.error || '처리하지 못했어요.'); return; }
     toast(done);
-  } catch { toast('경매 서버에 연결할 수 없어요.'); }
+  } catch (e) { toast('경매 서버에 연결할 수 없어요.'); }
   pointsInfo = null;
   await loadPoints();
 }
-const openFirst = list => [...list].sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || b.createdAt - a.createdAt);
+const openFirst = list => Array.from(list).sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || b.createdAt - a.createdAt);
 function renderMy() {
   if (!signedInUser) {
     app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>내 상품과 거래 내역을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
@@ -1073,8 +1126,8 @@ function renderMy() {
   const bids = state.products.filter(p => myActivity.bidProductIds.includes(Number(p.databaseId)));
   const won = state.products.filter(p => myActivity.wonProductIds.includes(Number(p.databaseId)));
   const lists = {bids: openFirst(bids), own: openFirst(own), won: openFirst(won)};
-  const nickname = signedInUser.nickname || signedInUser.email?.split('@')[0] || '사용자';
-  if (!pointsInfo) void loadPoints();
+  const nickname = signedInUser.nickname || (signedInUser.email && signedInUser.email.split('@')[0]) || '사용자';
+  if (!pointsInfo) loadPoints();
 
   app.innerHTML = `<div class="page-title"><h1>내 상점</h1><p>나의 상품과 거래 내역</p></div><div class="my-head"><span class="avatar mine">${escapeHtml(nickname.slice(0,1))}</span><div><h2>${escapeHtml(nickname)}님의 상점</h2><p>등록 ${own.length}개 · 참여 경매 ${myActivity.bidProductIds.length}개 · 낙찰 ${myActivity.wonProductIds.length}개${pointsInfo ? ` · 포인트 ${money(pointsInfo.balance)}P` : ''}</p></div><a class="btn" href="#/points">포인트 상점</a><a class="btn primary" href="#/sell">${icon('plus')} 상품 판매하기</a></div><div class="browse-tabs">${[['bids',`참여한 경매 ${myActivity.bidProductIds.length}`],['won',`낙찰·구매 ${myActivity.wonProductIds.length}`],['own',`판매 상품 ${own.length}`]].map(([key,label])=>`<button class="chip ${profileTab===key?'active':''}" data-action="profile-tab" data-tab="${key}">${label}</button>`).join('')}</div><section class="section"><div class="grid">${lists[profileTab].length?lists[profileTab].map(card).join(''):emptyState('아직 거래 내역이 없어요','이 계정의 상품과 거래 내역이 여기에 표시돼요.')}</div></section>`;
 }
@@ -1091,17 +1144,17 @@ function restoreChatDraft(draft) {
 }
 function render() {
   const [page,id] = route();
-  if (page !== 'event') window.MoleGame?.cleanup();
+  if (page !== 'event' && window.MoleGame) window.MoleGame.cleanup();
   const draft = chatDraft();
   app.classList.remove('chat-page');
-  if (page==='event') window.MoleGame?.mount(app);
+  if (page==='event' && window.MoleGame) window.MoleGame.mount(app);
   else if (page==='product') {
     renderDetail(id);
     const product = getProduct(id);
     if (product && pendingView === id) {
       pendingView = null; recordView(product);
-      if (product.type === 'auction') void loadBidHistory(product);
-      void loadSellerReviews(product);
+      if (product.type === 'auction') loadBidHistory(product);
+      loadSellerReviews(product);
     }
   }
   else if (page==='chat') renderChat(id);
@@ -1117,7 +1170,7 @@ function render() {
   showChatDot();
   showAuctionDot();
   const watched = page === 'product' ? getProduct(id) : null;
-  watchAuction(watched?.type === 'auction' && watched.status === 'open' && watched.remote ? watched.databaseId : null);
+  watchAuction(watched && watched.type === 'auction' && watched.status === 'open' && watched.remote ? watched.databaseId : null);
 }
 let watchingId = null;
 const viewerCounts = new Map();
@@ -1125,7 +1178,7 @@ function viewerText(count) {
   return `<span class="live-dot"></span> ${count > 1 ? `지금 ${count}명이 이 경매를 보고 있어요` : '지금 이 경매를 보고 있는 사람은 나뿐이에요'}`;
 }
 function sendWatch() {
-  if (liveSocket?.readyState === WebSocket.OPEN) {
+  if (liveSocket && liveSocket.readyState === WebSocket.OPEN) {
     liveSocket.send(JSON.stringify({ type: 'WATCH', productId: watchingId, viewer: visitorId() }));
   }
 }
@@ -1151,7 +1204,7 @@ function placeBid(id,amount) {
   if (!requireLogin('입찰하려면 먼저 로그인해 주세요.')) return;
   if (!product || product.status !== 'open') { toast('이미 종료된 경매예요.'); return; }
   if (product.buyNow && amount >= product.buyNow) { showCheckout(id); return; }
-  void placeRemoteBid(product, amount);
+  placeRemoteBid(product, amount);
 }
 async function placeRemoteBid(product, amount) {
   if (!requireLogin('입찰하려면 먼저 로그인해 주세요.')) return;
@@ -1166,25 +1219,25 @@ async function placeRemoteBid(product, amount) {
     if (!response.ok) { toast(result.error || '입찰에 실패했어요.'); return; }
     applyBidEvent(result.bid);
     toast(result.bid.extended ? '입찰 성공! 마감 시간이 10초 연장됐어요.' : '최고가 입찰에 성공했어요.');
-  } catch { toast('경매 서버에 연결할 수 없어요.'); }
-  finally { if (button?.isConnected) button.disabled = false; }
+  } catch (e) { toast('경매 서버에 연결할 수 없어요.'); }
+  finally { if (button && button.isConnected) button.disabled = false; }
 }
 function applyAuctionClosed(event) {
   const product = getProduct(`db-${event.auctionId}`);
-  if (!product?.remote || product.status !== 'open') return;
+  if (!product || !product.remote || product.status !== 'open') return;
   product.status = String(event.status).toLowerCase();
   if (event.finalPrice != null) product.price = Number(event.finalPrice);
   product.endsAt = Math.min(product.endsAt || Date.now(), Date.now());
   if (event.youWon) product.buyer = '나';
   save(); render();
-  if ((event.youWon || event.youSold) && signedInUser) void loadMyActivity(signedInUser.id);
+  if ((event.youWon || event.youSold) && signedInUser) loadMyActivity(signedInUser.id);
   if (event.youSold && product.status === 'expired') toast('입찰 없이 경매가 마감되었어요.');
   else if (!event.youWon && !event.youSold && route()[1] === product.id) toast('경매가 종료되었어요.');
 }
 function applyBidEvent(event) {
   addBidToHistory(event);
   const product = getProduct(`db-${event.auctionId}`);
-  if (!product?.remote || Number(event.version) <= (product.version || 0)) return;
+  if (!product || !product.remote || Number(event.version) <= (product.version || 0)) return;
   product.price = Number(event.currentPrice);
   product.version = Number(event.version);
   product.count = Number(event.version);
@@ -1194,7 +1247,7 @@ function applyBidEvent(event) {
 }
 function showBidEffect(event) {
   const id = `db-${event.auctionId}`;
-  const pop = element => { element.classList.remove('bid-flash'); void element.offsetWidth; element.classList.add('bid-flash'); };
+  const pop = element => { element.classList.remove('bid-flash'); element.offsetWidth; element.classList.add('bid-flash'); };
   document.querySelectorAll(`a[href="#/product/${id}"] .price`).forEach(pop);
   if (route()[0] !== 'product' || route()[1] !== id) return;
   const price = document.querySelector('.detail-price');
@@ -1218,13 +1271,13 @@ function connectLiveBids() {
     try {
       const event = JSON.parse(message.data);
       if (event.type === 'BID_ACCEPTED') applyBidEvent(event);
-      if (event.type === 'CHAT_ROOM_CREATED') void loadRemoteChats();
+      if (event.type === 'CHAT_ROOM_CREATED') loadRemoteChats();
       if (event.type === 'CHAT_READ') {
         const room = state.chats.find(chat => chat.databaseId === Number(event.roomId));
-        if (room?.unread && Number(event.messageId) >= (room.lastId || 0)) {
+        if (room && room.unread && Number(event.messageId) >= (room.lastId || 0)) {
           room.unread = 0; chatChanges += 1; save(); showChatDot();
-          document.querySelector(`[data-unread="${room.id}"]`)?.remove();
-        } else if (room?.unread) void loadRemoteChats();
+          removeElement(document, `[data-unread="${room.id}"]`);
+        } else if (room && room.unread) loadRemoteChats();
       }
       if (event.type === 'VIEW_COUNT') {
         const product = state.products.find(item => item.remote && item.databaseId === Number(event.productId));
@@ -1237,7 +1290,7 @@ function connectLiveBids() {
       if (event.type === 'PRODUCT_UPDATED' || event.type === 'PRODUCT_REMOVED') {
         const viewing = route()[0] === 'product' && route()[1] === `db-${event.productId}`;
         if (event.type === 'PRODUCT_REMOVED' && viewing) toast('판매자가 이 상품을 내렸어요.');
-        void loadRemoteProducts().catch(() => {});
+        loadRemoteProducts().catch(() => {});
       }
       if (event.type === 'VIEWER_COUNT') showViewerCount(event);
       if (event.type === 'PRODUCT_CREATED') {
@@ -1246,10 +1299,10 @@ function connectLiveBids() {
           freshProducts.add(productId);
           setTimeout(() => { freshProducts.delete(productId); document.querySelectorAll('.card.fresh').forEach(card => {
             if (!card.querySelector(`[href="#/product/db-${productId}"]`)) return;
-            card.classList.remove('fresh'); card.querySelector('.photo-tag.new')?.remove(); }); }, 60_000);
+            card.classList.remove('fresh'); removeElement(card, '.photo-tag.new'); }); }, 60000);
           if (event.saleType === 'AUCTION') toast(`새 경매가 올라왔어요: "${String(event.title || '').slice(0, 40)}"`);
         }
-        void loadRemoteProducts().catch(() => {});
+        loadRemoteProducts().catch(() => {});
       }
       if (event.type === 'PRODUCT_PROMOTED') {
         applyPromotion(event);
@@ -1269,7 +1322,7 @@ function connectLiveBids() {
       if (event.type === 'PRIVATE_CHAT_CREATED') {
         toast(event.role === 'buyer' ? '거래가 확정되어 판매자와 거래 채팅방이 열렸어요.'
           : '경매 상품이 판매되어 구매자와 거래 채팅방이 열렸어요.');
-        void loadRemoteChats();
+        loadRemoteChats();
       }
       if (event.type === 'NOTIFICATION' && event.notification) {
         alerts.items.unshift(event.notification); alerts.items = alerts.items.slice(0, 30);
@@ -1281,13 +1334,13 @@ function connectLiveBids() {
         for (const room of state.chats.filter(chat => chat.remote && chat.productId === `db-${event.productId}`)) {
           reloadTrade(room.databaseId);
         }
-        if (route()[0] === 'my') void loadRemoteProducts().catch(() => {});
+        if (route()[0] === 'my') loadRemoteProducts().catch(() => {});
       }
       if (event.type === 'CHAT_MESSAGE') {
-        if (!event.message || !addRemoteMessage(event.message)) void loadRemoteChats();
+        if (!event.message || !addRemoteMessage(event.message)) loadRemoteChats();
       }
     }
-    catch { }
+    catch (e) { }
   });
   socket.addEventListener('close', () => {
     if (liveSocket !== socket) return;
@@ -1308,7 +1361,7 @@ connectLiveBids();
 let checkout = null;
 function showCheckout(id) {
   const product = getProduct(id);
-  const auction = product?.type === 'auction';
+  const auction = Boolean(product) && product.type === 'auction';
   if (!product || product.status !== 'open') { toast('이미 판매가 끝난 상품이에요.'); return; }
   if (!requireLogin('구매하려면 먼저 로그인해 주세요.')) return;
   if (product.sellerId === signedInUser.id) { toast('내 상품은 구매할 수 없어요.'); return; }
@@ -1320,14 +1373,14 @@ function showCheckout(id) {
 function showTradeCheckout(roomId) {
   const room = state.chats.find(chat => chat.id === roomId);
   const info = room && tradeInfo.get(room.databaseId);
-  if (!signedInUser || !info?.trade?.isBuyer || !info.trade.needsPayment) return;
+  if (!signedInUser || !info || !info.trade || !info.trade.isBuyer || !info.trade.needsPayment) return;
   openCheckout({ url: `/api/trades/${info.productId}/pay`, amount: info.trade.price, title: room.title,
     image: room.image, seller: room.otherName, label: '낙찰', room });
 }
 function openCheckout({ url, amount, title, image, seller, label, room = null }) {
-  if (checkout?.paying) { toast('결제를 처리하고 있어요. 잠시만 기다려 주세요.'); return; }
+  if (checkout && checkout.paying) { toast('결제를 처리하고 있어요. 잠시만 기다려 주세요.'); return; }
   if (!checkout || checkout.url !== url || checkout.amount !== amount || checkout.userId !== signedInUser.id)
-    checkout = { url, amount, userId: signedInUser.id, roomId: room?.databaseId, orderId: newId(), paying: false };
+    checkout = { url, amount, userId: signedInUser.id, roomId: room ? room.databaseId : undefined, orderId: newId(), paying: false };
   openModal(`${modalHeading('결제하기')}<form id="checkout-form">
     <div class="checkout-product"><img src="${escapeHtml(image)}" alt=""><div><p>${escapeHtml(title)}</p><small>판매자 ${escapeHtml(seller)} · ${label}</small></div></div>
     <fieldset class="pay-methods"><legend>결제 수단</legend>${[['CARD','💳','카드'],['TRANSFER','🏦','계좌이체'],['EASY_PAY','📱','간편결제']].map(([value,emoji,label],index) => `<label><input type="radio" name="method" value="${value}" ${index ? '' : 'checked'}><span>${emoji}<b>${label}</b></span></label>`).join('')}</fieldset>
@@ -1367,7 +1420,7 @@ async function payCheckout(form) {
     if (form.isConnected) dialog.close();
     toast('결제가 완료됐어요! 판매자에게도 채팅으로 알렸어요.');
     await Promise.all([loadRemoteProducts().catch(() => {}), loadRemoteChats(), loadMyActivity(order.userId)]);
-    if (signedInUser?.id !== order.userId) return;
+    if (myUserId() !== order.userId) return;
     const roomId = `server-room-${result.roomId}`;
     const openShipping = () => { if (route()[1] === roomId) showShipping(roomId, result.productId); };
     if (location.hash === `#/chat/${roomId}`) openShipping();
@@ -1375,7 +1428,7 @@ async function payCheckout(form) {
       window.addEventListener('hashchange', openShipping, { once: true });
       navigate(`#/chat/${roomId}`);
     }
-  } catch {
+  } catch (e) {
     error.textContent = '결제 결과를 확인하지 못했어요. 다시 눌러도 두 번 결제되지 않아요.';
   } finally {
     order.paying = false;
@@ -1414,7 +1467,7 @@ async function goChat(id) {
     if (!response.ok) { toast(result.error || '채팅방을 열 수 없어요.'); return; }
     navigate(`#/chat/server-room-${result.roomId}`);
     await loadRemoteChats();
-  } catch { toast('채팅 서버에 연결할 수 없어요.'); }
+  } catch (e) { toast('채팅 서버에 연결할 수 없어요.'); }
 }
 for (const type of ['click', 'auxclick']) document.addEventListener(type, event => {
   const link = event.target.closest('[data-alert]');
@@ -1435,9 +1488,9 @@ document.addEventListener('click',event=>{
     if(list) list.scrollTop=list.scrollHeight;
   }
   if(action==='send-emoticon') {
-    const room=state.chats.find(chat=>chat.id===document.querySelector('#chat-form')?.dataset.id);
+    const room=state.chats.find(chat=>chat.id===openRoomId());
     const emoticon=EMOTICONS.find(item=>item.id===button.dataset.emoticon);
-    if(emoticon?.group==='두더지' && !moleEmoticonsUnlocked()) {toast('🔒 두더지 이벤트를 한 번 클리어하면 무료로 열려요.');return;}
+    if(emoticon && emoticon.group==='두더지' && !moleEmoticonsUnlocked()) {toast('🔒 두더지 이벤트를 한 번 클리어하면 무료로 열려요.');return;}
     if(room && emoticon) sendChatContent(room,emoticonCode(emoticon));
   }
   if(action==='auth-login') showAuthForm('login');
@@ -1458,7 +1511,7 @@ document.addEventListener('click',event=>{
   if(action==='like') {
     if(!requireLogin('찜하려면 먼저 로그인해 주세요.')) return;
     const likedProduct=getProduct(id);
-    if(likedProduct) void toggleRemoteLike(likedProduct);
+    if(likedProduct) toggleRemoteLike(likedProduct);
   }
   if(action==='category') {
     selectedCategory=button.dataset.category;shownCount=10;dialog.close();
@@ -1473,15 +1526,15 @@ document.addEventListener('click',event=>{
   if(action==='more') {shownCount+=10;render();}
   if(action==='profile-tab') {profileTab=button.dataset.tab;render();}
   if(action==='likes-filter') {likesFilter=button.dataset.filter;render();}
-  if(action==='buy-item') void pointAction(`/api/items/${encodeURIComponent(button.dataset.item)}/buy`, null, '이용권을 샀어요. 내 상품 상세 화면에서 쓸 수 있어요.');
-  if(action==='use-item') void useItem(button.dataset.item, Number(button.dataset.product));
-  if(action==='sell-to') void tradeAction(`/api/chat/rooms/${button.dataset.room}/sell`, null, '판매를 확정했어요. 구매자가 물건을 받고 거래 완료를 누르면 끝나요.', Number(button.dataset.room));
-  if(action==='complete-trade') void tradeAction(`/api/trades/${button.dataset.product}/complete`, null, '거래 완료! 이제 후기를 남길 수 있어요.', Number(button.dataset.room));
+  if(action==='buy-item') pointAction(`/api/items/${encodeURIComponent(button.dataset.item)}/buy`, null, '이용권을 샀어요. 내 상품 상세 화면에서 쓸 수 있어요.');
+  if(action==='use-item') useItem(button.dataset.item, Number(button.dataset.product));
+  if(action==='sell-to') tradeAction(`/api/chat/rooms/${button.dataset.room}/sell`, null, '판매를 확정했어요. 구매자가 물건을 받고 거래 완료를 누르면 끝나요.', Number(button.dataset.room));
+  if(action==='complete-trade') tradeAction(`/api/trades/${button.dataset.product}/complete`, null, '거래 완료! 이제 후기를 남길 수 있어요.', Number(button.dataset.room));
   if(action==='write-review') showReviewForm(button.dataset.product, button.dataset.room);
   if(action==='review-star') {reviewRating=Number(button.dataset.star);document.querySelectorAll('[data-action="review-star"]').forEach(star=>star.classList.toggle('on',Number(star.dataset.star)<=reviewRating));}
-  if(action==='submit-review') void tradeAction(`/api/trades/${button.dataset.product}/review`, { rating: reviewRating, content: document.querySelector('#review-text')?.value || '' }, '후기를 남겼어요. 고마워요!', Number(button.dataset.room)).then(ok => { if (ok) dialog.close(); });
+  if(action==='submit-review') tradeAction(`/api/trades/${button.dataset.product}/review`, { rating: reviewRating, content: reviewText() }, '후기를 남겼어요. 고마워요!', Number(button.dataset.room)).then(ok => { if (ok) dialog.close(); });
   if(action==='remove-product') openModal(`${modalHeading('상품을 내릴까요?')}<p>내린 상품은 목록에서 사라지고 다시 올릴 수 없어요.</p><div class="action-row"><button class="btn" data-action="close">취소</button><button class="btn primary" data-action="confirm-remove" data-id="${escapeHtml(id)}">내리기</button></div>`);
-  if(action==='confirm-remove') void removeProduct(getProduct(id));
+  if(action==='confirm-remove') removeProduct(getProduct(id));
   if(action==='increment') {
     const input=document.querySelector('#bid-amount');
     const product=getProduct(route()[1]);
@@ -1490,7 +1543,7 @@ document.addEventListener('click',event=>{
   if(action==='buy') showCheckout(id);
   if(action==='pay-trade') showTradeCheckout(id);
   if(action==='shipping') showShipping(id);
-  if(action==='find-postcode') void findPostcode(button);
+  if(action==='find-postcode') findPostcode(button);
   if(action==='chat') goChat(id);
   if(action==='guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol><li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 즉시구매로 결제하거나 판매자와 채팅해 보세요.</li><li>경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.</li><li>입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.</li><li>결제한 뒤에는 배송지를 입력해 주세요. 판매자와 나만 볼 수 있어요.</li><li>결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.</li></ol><p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
 });
@@ -1519,25 +1572,25 @@ document.addEventListener('change',async event=>{
       draftImage=canvas.toDataURL('image/jpeg',.8);
       draftFile=file;
       const label=document.querySelector('#upload-preview');
-      label.querySelector('img')?.remove();label.querySelector('svg')?.remove();label.querySelector('span')?.remove();
+      removeElement(label,'img');removeElement(label,'svg');removeElement(label,'span');
       const image=document.createElement('img');image.src=draftImage;image.alt='등록할 상품 사진';label.prepend(image);
-    }catch{draftFile=null;event.target.value='';toast('사진을 읽을 수 없어요. 다른 파일을 선택해 주세요.');}
+    }catch (e) {draftFile=null;event.target.value='';toast('사진을 읽을 수 없어요. 다른 파일을 선택해 주세요.');}
   }
 });
 document.addEventListener('submit',event=>{
   if (event.target.id === 'auth-form') {
     event.preventDefault();
-    void submitAuth(event.target);
+    submitAuth(event.target);
     return;
   }
   if (event.target.id === 'checkout-form') {
     event.preventDefault();
-    void payCheckout(event.target);
+    payCheckout(event.target);
     return;
   }
   if (event.target.id === 'shipping-form') {
     event.preventDefault();
-    void saveShipping(event.target);
+    saveShipping(event.target);
     return;
   }
   if(event.target.id==='bid-form') {event.preventDefault();placeBid(event.target.dataset.id,Number(document.querySelector('#bid-amount').value));}
@@ -1546,11 +1599,12 @@ document.addEventListener('submit',event=>{
     const room=state.chats.find(chat=>chat.id===event.target.dataset.id);
     if (!room) return;
     input.value='';sendChatContent(room,text);
-    document.querySelector('#chat-form [name="message"]')?.focus();
+    const messageInput = document.querySelector('#chat-form [name="message"]');
+    if (messageInput) messageInput.focus();
   }
   if(event.target.id==='sell-form') {
     event.preventDefault();
-    void submitListing(event.target);
+    submitListing(event.target);
   }
 });
 dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close();});
@@ -1561,8 +1615,8 @@ window.addEventListener('hashchange',()=>{
   if(['','market','auction'].includes(page)) {selectedCategory='전체';shownCount=10;}
   pendingView = page === 'product' ? route()[1] : null;
   dialog.close();render();window.scrollTo(0,0);
-  if (page === 'chat' && signedInUser) void loadRemoteChats();
-  if (['points', 'my', 'chat'].includes(page) && signedInUser) void loadPoints();
+  if (page === 'chat' && signedInUser) loadRemoteChats();
+  if (['points', 'my', 'chat'].includes(page) && signedInUser) loadPoints();
 });
 window.addEventListener('mole:complete', () => { pointsInfo = null; });
 window.addEventListener('storage',event=>{if(event.key===storageKey){state=readState();render();}});
@@ -1570,16 +1624,17 @@ async function syncAccount() {
   try {
     const response = await fetch('/api/auth/me', { cache: 'no-store' });
     if (!response.ok) return;
-    const { user } = await response.json();
-    if (user?.id !== signedInUser?.id) setAccount(user);
-  } catch { }
+    const result = await response.json();
+    const user = result.user;
+    if ((user ? user.id : undefined) !== myUserId()) setAccount(user);
+  } catch (e) { }
 }
-window.addEventListener('focus', () => { void syncAccount(); });
+window.addEventListener('focus', () => { syncAccount(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  void syncAccount();
+  syncAccount();
   const room = state.chats.find(chat => chat.id === shownRoomId());
-  if (room?.unread) void loadRemoteMessages(room);
+  if (room && room.unread) loadRemoteMessages(room);
 });
 document.querySelectorAll('[data-icon]').forEach(element=>element.innerHTML=icon(element.dataset.icon));
 document.querySelector('#search-icon').innerHTML=icon('search');

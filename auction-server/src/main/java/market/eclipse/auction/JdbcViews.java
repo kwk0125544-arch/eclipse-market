@@ -7,7 +7,6 @@ import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 final class JdbcViews {
     private static final String COUNT_VIEW = "with counted as ("
@@ -19,9 +18,9 @@ final class JdbcViews {
             + " update public.products set view_count = view_count + 1"
             + " where id = (select product_id from counted) returning view_count";
 
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcViews(Consumer<Map<String, Object>> events) {
+    JdbcViews(EventSender events) {
         this.events = events;
     }
 
@@ -44,7 +43,9 @@ final class JdbcViews {
 
         Long count = null;
         boolean counted;
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             try (PreparedStatement update = connection.prepareStatement(COUNT_VIEW)) {
                 update.setString(1, viewer);
                 update.setLong(2, productId);
@@ -64,6 +65,8 @@ final class JdbcViews {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
 
         if (counted) {
@@ -71,7 +74,7 @@ final class JdbcViews {
             changed.put("type", "VIEW_COUNT");
             changed.put("productId", productId);
             changed.put("count", count);
-            events.accept(changed);
+            events.send(changed);
         }
 
         Map<String, Object> result = new HashMap<>();

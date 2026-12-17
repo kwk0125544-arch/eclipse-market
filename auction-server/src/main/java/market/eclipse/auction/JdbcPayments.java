@@ -10,15 +10,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 final class JdbcPayments {
     private static final Map<String, String> METHODS =
             Map.of("CARD", "카드", "TRANSFER", "계좌이체", "EASY_PAY", "간편결제");
 
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcPayments(Consumer<Map<String, Object>> events) {
+    JdbcPayments(EventSender events) {
         this.events = events;
     }
 
@@ -53,7 +52,9 @@ final class JdbcPayments {
         if (!METHODS.containsKey(method)) return reject(requestId, "Invalid method");
         if (productId <= 0) return reject(requestId, "Product not found");
 
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 String saleType;
@@ -110,8 +111,8 @@ final class JdbcPayments {
                         finish.executeUpdate();
                     }
                     JdbcAuctionCloser.Sale sale = JdbcAuctionCloser.completeSale(connection, productId, seller, buyer, price);
-                    roomId = sale.roomId();
-                    after.addAll(sale.events());
+                    roomId = sale.roomId;
+                    after.addAll(sale.events);
                 } else {
                     roomId = sellFixedPrice(connection, productId, seller, buyer, price);
                     after.add(event("PRODUCT_UPDATED", productId));
@@ -128,6 +129,8 @@ final class JdbcPayments {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -140,7 +143,9 @@ final class JdbcPayments {
         } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid order"); }
         if (!METHODS.containsKey(method)) return reject(requestId, "Invalid method");
 
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 long transactionId, price;
@@ -194,6 +199,8 @@ final class JdbcPayments {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -221,7 +228,9 @@ final class JdbcPayments {
     private Map<String, Object> paid(List<Map<String, Object>> after, String requestId, long productId, UUID seller,
                                      UUID buyer, long price, long roomId, String sellerNotice) {
         System.out.printf("Product %d paid for %d, room %d%n", productId, price, roomId);
-        after.forEach(events);
+        for (Map<String, Object> event : after) {
+            events.send(event);
+        }
         String chat = "#/chat/server-room-" + roomId;
         JdbcNotifications.aboutProduct(seller, "SALE_PAID", productId, "{title} 상품의 "
                 + JdbcNotifications.won(price) + " " + sellerNotice + " 채팅방을 확인해 주세요.", chat);

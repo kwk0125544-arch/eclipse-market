@@ -7,7 +7,6 @@ import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 final class JdbcMole {
     private static final int[] TARGET = { 10, 12, 15, 18, 20 };
@@ -16,9 +15,9 @@ final class JdbcMole {
     static final long REWARD = 300;
     private static final String TODAY = "(now() at time zone 'Asia/Seoul')::date";
 
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcMole(Consumer<Map<String, Object>> events) {
+    JdbcMole(EventSender events) {
         this.events = events;
     }
 
@@ -46,7 +45,9 @@ final class JdbcMole {
     Map<String, Object> start(String userText, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             try (PreparedStatement entry = connection.prepareStatement(
                     "select 1 from public.mole_event_entries where user_id = ? and play_date = " + TODAY)) {
                 entry.setObject(1, user);
@@ -61,6 +62,8 @@ final class JdbcMole {
             return reply("MOLE_STARTED", requestId);
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -68,15 +71,18 @@ final class JdbcMole {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
         if (stage < 2 || stage > 5) return reject(requestId, "Invalid stage");
-        try (Connection connection = Db.connect();
-             PreparedStatement update = connection.prepareStatement(
-                     "update public.mole_runs set stage_started_at = now() where user_id = ? and play_date = " + TODAY
-                     + " and stage = ? and stage_started_at is null and cleared_at is null")) {
-            update.setObject(1, user); update.setInt(2, stage);
-            if (update.executeUpdate() == 0) return reject(requestId, "Stage not ready");
-            return reply("MOLE_STAGE_STARTED", requestId);
+        Connection connection = null;
+        try {
+            connection = Db.connect();
+            try (PreparedStatement update = connection.prepareStatement( "update public.mole_runs set stage_started_at = now() where user_id = ? and play_date = " + TODAY + " and stage = ? and stage_started_at is null and cleared_at is null")) {
+                update.setObject(1, user); update.setInt(2, stage);
+                if (update.executeUpdate() == 0) return reject(requestId, "Stage not ready");
+                return reply("MOLE_STAGE_STARTED", requestId);
+            }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -84,7 +90,9 @@ final class JdbcMole {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
         if (stage < 1 || stage > 5) return reject(requestId, "Invalid stage");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 long elapsedMs;
@@ -142,7 +150,7 @@ final class JdbcMole {
                 Map<String, Object> event = new HashMap<>();
                 event.put("type", "MOLE_CLEARED");
                 event.put("player", JdbcBidding.mask(nickname));
-                events.accept(event);
+                events.send(event);
 
                 result = reply("MOLE_EVENT_CLEARED", requestId);
                 result.put("unlockedEmoticons", unlocked);
@@ -155,6 +163,8 @@ final class JdbcMole {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 }

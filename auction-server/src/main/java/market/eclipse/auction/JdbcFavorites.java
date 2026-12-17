@@ -3,16 +3,14 @@ package market.eclipse.auction;
 import java.sql.*;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Consumer;
 
 final class JdbcFavorites {
     private static final long ENDING_SOON_SECONDS = 60;
 
-    private final Consumer<Map<String, Object>> events;
-    private final Map<Long, Instant> announced = new ConcurrentHashMap<>();
+    private final EventSender events;
+    private final Map<Long, Instant> announced = new HashMap<>();
 
-    JdbcFavorites(Consumer<Map<String, Object>> events) {
+    JdbcFavorites(EventSender events) {
         this.events = events;
     }
 
@@ -34,7 +32,9 @@ final class JdbcFavorites {
         try { user = UUID.fromString(userText); }
         catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid user"); }
         if (productId <= 0) return reject(requestId, "Invalid product");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 boolean liked;
@@ -66,7 +66,7 @@ final class JdbcFavorites {
                 changed.put("type", "FAVORITE_COUNT");
                 changed.put("productId", productId);
                 changed.put("count", count);
-                events.accept(changed);
+                events.send(changed);
 
                 Map<String, Object> result = reply("FAVORITE_UPDATED", requestId);
                 result.put("productId", productId);
@@ -79,6 +79,8 @@ final class JdbcFavorites {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -88,7 +90,9 @@ final class JdbcFavorites {
             try { user = UUID.fromString(userText); }
             catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid user"); }
         }
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             Map<String, Long> counts = new HashMap<>();
             try (Statement query = connection.createStatement();
                  ResultSet row = query.executeQuery(
@@ -109,6 +113,8 @@ final class JdbcFavorites {
             return result;
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -120,29 +126,44 @@ final class JdbcFavorites {
                 + "where a.status = 'OPEN' and a.ends_at > now() "
                 + "and a.ends_at <= now() + make_interval(secs => ?) "
                 + "group by a.product_id, p.title, a.ends_at";
-        try (Connection connection = Db.connect(); PreparedStatement query = connection.prepareStatement(sql)) {
-            query.setLong(1, ENDING_SOON_SECONDS);
-            try (ResultSet row = query.executeQuery()) {
-                while (row.next()) {
-                    long auctionId = row.getLong("product_id");
-                    Instant endsAt = row.getTimestamp("ends_at").toInstant();
-                    if (announced.putIfAbsent(auctionId, endsAt) != null) continue;
-                    Map<String, Object> event = new HashMap<>();
-                    event.put("type", "LIKED_AUCTION_ENDING");
-                    event.put("auctionId", auctionId);
-                    event.put("title", row.getString("title"));
-                    event.put("endsAt", endsAt.toString());
-                    List<String> members = List.of((String[]) row.getArray("members").getArray());
-                    event.put("memberIds", members);
-                    events.accept(event);
-                    for (String member : members)
-                        JdbcNotifications.add(member, "ENDING", "찜한 경매 \"" + row.getString("title") + "\"이(가) 1분 안에 끝나요.",
-                                "#/product/db-" + auctionId);
+        Connection connection = null;
+        try {
+            connection = Db.connect();
+            try (PreparedStatement query = connection.prepareStatement(sql)) {
+                query.setLong(1, ENDING_SOON_SECONDS);
+                try (ResultSet row = query.executeQuery()) {
+                    while (row.next()) {
+                        long auctionId = row.getLong("product_id");
+                        Instant endsAt = row.getTimestamp("ends_at").toInstant();
+                        if (announced.containsKey(auctionId)) {
+                            continue;
+                        }
+                        announced.put(auctionId, endsAt);
+                        Map<String, Object> event = new HashMap<>();
+                        event.put("type", "LIKED_AUCTION_ENDING");
+                        event.put("auctionId", auctionId);
+                        event.put("title", row.getString("title"));
+                        event.put("endsAt", endsAt.toString());
+                        List<String> members = List.of((String[]) row.getArray("members").getArray());
+                        event.put("memberIds", members);
+                        events.send(event);
+                        for (String member : members)
+                            JdbcNotifications.add(member, "ENDING", "찜한 경매 \"" + row.getString("title") + "\"이(가) 1분 안에 끝나요.",
+                                    "#/product/db-" + auctionId);
+                    }
+                }
+                Instant forgetBefore = Instant.now().minusSeconds(3_600);
+                Iterator<Long> keys = announced.keySet().iterator();
+                while (keys.hasNext()) {
+                    Long key = keys.next();
+                    if (announced.get(key).isBefore(forgetBefore)) {
+                        keys.remove();
+                    }
                 }
             }
-            Instant forgetBefore = Instant.now().minusSeconds(3_600);
-            announced.values().removeIf(end -> end.isBefore(forgetBefore));
         } catch (SQLException unavailable) {
+        } finally {
+            Db.release(connection);
         }
     }
 }

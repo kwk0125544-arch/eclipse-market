@@ -1,6 +1,5 @@
 package market.eclipse.auction;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -10,7 +9,6 @@ import java.sql.Statement;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.function.Consumer;
 import org.postgresql.PGConnection;
 import org.postgresql.PGNotification;
 
@@ -19,26 +17,51 @@ final class EventBus {
     private static final int MAX_PAYLOAD_BYTES = 7_900;
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private final Consumer<Map<String, Object>> deliverLocally;
+    private final EventSender deliverLocally;
     private final BlockingQueue<Map<String, Object>> outbox = new LinkedBlockingQueue<>();
     private volatile boolean listening;
 
-    EventBus(Consumer<Map<String, Object>> deliverLocally) {
+    EventBus(EventSender deliverLocally) {
         this.deliverLocally = deliverLocally;
     }
 
     void start() {
-        Thread listener = new Thread(this::listenForever, "event-bus");
+        ListenThread listener = new ListenThread();
         listener.setDaemon(true);
         listener.start();
-        Thread sender = new Thread(this::sendForever, "event-bus-sender");
+        SendThread sender = new SendThread();
         sender.setDaemon(true);
         sender.start();
     }
 
+    private class ListenThread extends Thread {
+        ListenThread() {
+            super("event-bus");
+        }
+
+        @Override
+        public void run() {
+            listenForever();
+        }
+    }
+
+    private class SendThread extends Thread {
+        SendThread() {
+            super("event-bus-sender");
+        }
+
+        @Override
+        public void run() {
+            sendForever();
+        }
+    }
+
     void publish(Map<String, Object> event) {
-        if (listening) outbox.add(event);
-        else deliverLocally.accept(event);
+        if (listening) {
+            outbox.add(event);
+        } else {
+            deliverLocally.send(event);
+        }
     }
 
     private void sendForever() {
@@ -49,7 +72,7 @@ final class EventBus {
             try {
                 String json = JSON.writeValueAsString(event);
                 if (json.getBytes(StandardCharsets.UTF_8).length > MAX_PAYLOAD_BYTES) {
-                    deliverLocally.accept(event);
+                    deliverLocally.send(event);
                     continue;
                 }
                 if (connection == null || connection.isClosed()) connection = Db.openDedicated();
@@ -64,7 +87,7 @@ final class EventBus {
                     try { connection.close(); } catch (SQLException ignored) { }
                     connection = null;
                 }
-                deliverLocally.accept(event);
+                deliverLocally.send(event);
             }
         }
     }
@@ -84,8 +107,8 @@ final class EventBus {
                     if (notifications != null) {
                         for (PGNotification notification : notifications) {
                             try {
-                                deliverLocally.accept(JSON.readValue(notification.getParameter(),
-                                        new TypeReference<Map<String, Object>>() {}));
+                                Map<String, Object> event = JSON.readValue(notification.getParameter(), Map.class);
+                                deliverLocally.send(event);
                             } catch (Exception bad) {
                                 System.err.println("Ignored a malformed event: " + bad.getMessage());
                             }

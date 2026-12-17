@@ -60,7 +60,9 @@ const emoticonCode = emoticon => `[EMOTICON:${emoticon.id}]`;
 const findEmoticon = text => EMOTICONS.find(emoticon => emoticonCode(emoticon) === text) || null;
 
 function moleEmoticonArt(emoticon) {
-  const ink = '#231711', fur = '#7a5238', muzzle = '#e9c6a3';
+  const ink = '#231711';
+  const fur = '#7a5238';
+  const muzzle = '#e9c6a3';
   const arc = (d, w = 3) => `<path d="${d}" fill="none" stroke="${ink}" stroke-width="${w}" stroke-linecap="round"/>`;
   const dots = '<circle cx="38" cy="44" r="4" fill="#231711"/><circle cx="62" cy="44" r="4" fill="#231711"/><circle cx="39.4" cy="42.6" r="1.3" fill="#fff"/><circle cx="63.4" cy="42.6" r="1.3" fill="#fff"/>';
   const happy = arc('M32 45q6-7 12 0M56 45q6-7 12 0');
@@ -91,7 +93,9 @@ function emoticonArt(emoticon) {
 const isEmoticonCode = text => /^\[EMOTICON:[\w-]{1,40}\]$/.test(text);
 function emoticonPreview(text) {
   const emoticon = findEmoticon(text);
-  return emoticon ? `(이모티콘) ${emoticon.label}` : isEmoticonCode(text) ? '(이모티콘)' : text;
+  if (emoticon) return `(이모티콘) ${emoticon.label}`;
+  if (isEmoticonCode(text)) return '(이모티콘)';
+  return text;
 }
 
 function emoticonTray(open) {

@@ -27,11 +27,34 @@
     + '<g stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M22 83v4M27 82v5M32 83v4M68 83v4M73 82v5M78 83v4"/></g>'
     + '</svg>';
   const REWARD_POINTS = 300;
-  let tick, spawn, hide, flash, sequence = 0;
-  const clearTimers = () => { [tick, spawn, hide, flash].forEach(clearTimeout); tick = spawn = hide = flash = null; sequence++; };
-  const notice = message => { const el = root?.querySelector('.mole-notice'); if (el) { el.textContent = message; el.hidden = false; flash = setTimeout(() => { if (el.isConnected) el.hidden = true; }, 900); } };
+  let tick = null;
+  let spawn = null;
+  let hide = null;
+  let flash = null;
+  let sequence = 0;
+  const find = selector => (root ? root.querySelector(selector) : null);
+  const clearTimers = () => { clearTimeout(tick); clearTimeout(spawn); clearTimeout(hide); clearTimeout(flash); tick = null; spawn = null; hide = null; flash = null; sequence++; };
+  const notice = message => { const el = find('.mole-notice'); if (el) { el.textContent = message; el.hidden = false; flash = setTimeout(() => { if (el.isConnected) el.hidden = true; }, 900); } };
+  const wonText = () => {
+    if (reward && reward.unlockedEmoticons) return '첫 클리어 보상으로 두더지 이모티콘 6종이 열렸어요! 모두에게 클리어 소식이 전해졌어요.';
+    if (reward && reward.points) return '포인트가 지급되었어요. 포인트로 끌어올리기권과 경매 강조 표시권을 살 수 있어요.';
+    return '오늘 보상은 이미 받았어요.';
+  };
+  const screenButton = () => {
+    if (mode === 'won') {
+      if (reward && reward.unlockedEmoticons) {
+        return '<div class="mole-coupon"><b>🐹 두더지 이모티콘 6종 해금</b><small>채팅의 이모티콘 버튼에서 보낼 수 있어요</small></div><a class="btn primary" href="#/chat">채팅에서 써 보기</a>';
+      }
+      const points = (reward && reward.points) || 0;
+      const balance = Number((reward && reward.balance) || 0).toLocaleString('ko-KR');
+      return `<div class="mole-coupon"><b>+${points}P</b><small>보유 포인트 ${balance}P</small></div><a class="btn primary" href="#/points">포인트 상점 가기</a>`;
+    }
+    if (mode === 'intro') return '<button class="btn primary" data-mole="start">게임 시작</button>';
+    if (mode === 'clear') return '<button class="btn primary" data-mole="next">다음 단계 도전</button>';
+    return '';
+  };
   const view = () => {
-    if (!root?.isConnected) return;
+    if (!root || !root.isConnected) return;
     const config = STAGE_CONFIG[stage];
     if (mode !== 'playing') {
       const screens = {
@@ -41,15 +64,10 @@
         clear: ['🎉', `Stage ${stage + 1} 클리어!`, '다음 단계는 두더지가 더 빠르게 등장해요.'],
         over: [mole(true), `Stage ${stage + 1} 실패`, '오늘의 도전이 끝났어요. 내일 다시 만나요!'],
         refused: [mole(true), '기록이 인정되지 않았어요', refusal],
-        won: ['🏆', '5단계 모두 클리어!', reward?.unlockedEmoticons ? '첫 클리어 보상으로 두더지 이모티콘 6종이 열렸어요! 모두에게 클리어 소식이 전해졌어요.'
-          : reward?.points ? '포인트가 지급되었어요. 포인트로 끌어올리기권과 경매 강조 표시권을 살 수 있어요.' : '오늘 보상은 이미 받았어요.']
+        won: ['🏆', '5단계 모두 클리어!', wonText()]
       };
       const [icon, title, text] = screens[mode] || screens.intro;
-      const action = mode === 'won'
-        ? reward?.unlockedEmoticons
-          ? '<div class="mole-coupon"><b>🐹 두더지 이모티콘 6종 해금</b><small>채팅의 이모티콘 버튼에서 보낼 수 있어요</small></div><a class="btn primary" href="#/chat">채팅에서 써 보기</a>'
-          : `<div class="mole-coupon"><b>+${reward?.points || 0}P</b><small>보유 포인트 ${Number(reward?.balance || 0).toLocaleString('ko-KR')}P</small></div><a class="btn primary" href="#/points">포인트 상점 가기</a>`
-        : mode === 'intro' || mode === 'clear' ? `<button class="btn primary" data-mole="${mode === 'intro' ? 'start' : 'next'}">${mode === 'intro' ? '게임 시작' : '다음 단계 도전'}</button>` : '';
+      const action = screenButton();
       root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${icon}</span><p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>${action}<div class="mole-notice" role="status" hidden></div></section>`;
       return;
     }
@@ -69,7 +87,7 @@
         reward = result; mode = 'won'; view();
         window.dispatchEvent(new CustomEvent('mole:complete', { detail: { stages: 5, unlockedEmoticons: result.unlockedEmoticons, points: result.points, balance: result.balance } }));
       } else { mode = 'clear'; view(); }
-    } catch {
+    } catch (e) {
       if (token !== sequence || !root) return;
       refusal = '서버에 연결할 수 없어요.'; mode = 'refused'; view();
     }
@@ -85,10 +103,11 @@
   const start = nextStage => {
     clearTimers(); stage = nextStage; score = 0; remaining = STAGE_CONFIG[stage].seconds; active = -1; mode = 'playing'; view();
     const token = sequence; showMole(token);
-    tick = setInterval(() => { if (token !== sequence || mode !== 'playing') return; remaining--; if (remaining <= 0) endStage(false); else { const time = root?.querySelector('.mole-time'); const bar = root?.querySelector('.mole-progress span'); if (time) time.textContent = `${remaining}초`; if (bar) bar.style.width = `${remaining / STAGE_CONFIG[stage].seconds * 100}%`; } }, 1000);
+    tick = setInterval(() => { if (token !== sequence || mode !== 'playing') return; remaining--; if (remaining <= 0) endStage(false); else { const time = find('.mole-time'); const bar = find('.mole-progress span'); if (time) time.textContent = `${remaining}초`; if (bar) bar.style.width = `${remaining / STAGE_CONFIG[stage].seconds * 100}%`; } }, 1000);
   };
   const click = async event => {
-    const action = event.target.closest('[data-mole]')?.dataset.mole;
+    const button = event.target.closest('[data-mole]');
+    const action = button ? button.dataset.mole : undefined;
     if (action === 'start') {
       if (typeof requireLogin === 'function' && !requireLogin('두더지 이벤트에 참여하려면 먼저 로그인해 주세요.')) return;
       if (checking) return;
@@ -99,7 +118,7 @@
         if (response.status === 409) { mode = 'blocked'; view(); return; }
         if (!response.ok) return notice('참여 상태를 확인할 수 없어요. 잠시 후 다시 시도해 주세요.');
         start(0);
-      } catch { notice('서버에 연결할 수 없어요.'); }
+      } catch (e) { notice('서버에 연결할 수 없어요.'); }
       finally { checking = false; }
       return;
     }
@@ -111,7 +130,7 @@
         const result = await response.json().catch(() => ({}));
         if (!response.ok) { refusal = result.error || '다음 단계를 시작하지 못했어요.'; mode = 'refused'; view(); return; }
         start(stage + 1);
-      } catch { notice('서버에 연결할 수 없어요.'); }
+      } catch (e) { notice('서버에 연결할 수 없어요.'); }
       finally { checking = false; }
       return;
     }
@@ -125,6 +144,6 @@
   window.MoleGame = {
     STAGE_CONFIG,
     mount(container) { if (root === container && container.querySelector('.mole-panel')) return; clearTimers(); root = container; refusal = ''; reward = null; stage = 0; mode = 'intro'; root.addEventListener('click', click); view(); fetch('/api/event/mole/status').then(async response => { if (response.ok && (await response.json()).playedToday && root === container && mode === 'intro') { mode = 'blocked'; view(); } }).catch(() => {}); },
-    cleanup() { clearTimers(); root?.removeEventListener('click', click); root = null; }
+    cleanup() { clearTimers(); if (root) root.removeEventListener('click', click); root = null; }
   };
 })();

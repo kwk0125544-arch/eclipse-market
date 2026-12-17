@@ -3,16 +3,15 @@ package market.eclipse.auction;
 import java.sql.*;
 import java.time.Instant;
 import java.util.*;
-import java.util.function.Consumer;
 
 final class JdbcAuctionCloser {
     private final String url = System.getenv("DATABASE_URL");
     private final String user = System.getenv("DATABASE_USER");
     private final String password = System.getenv("DATABASE_PASSWORD");
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
     private boolean lastRunFailed;
 
-    JdbcAuctionCloser(Consumer<Map<String, Object>> events) {
+    JdbcAuctionCloser(EventSender events) {
         this.events = events;
     }
 
@@ -22,7 +21,9 @@ final class JdbcAuctionCloser {
     }
 
     void closeDue() {
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             List<Long> due = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
                     "select product_id from public.auctions where status='OPEN' and ends_at<=? "
@@ -34,13 +35,17 @@ final class JdbcAuctionCloser {
             }
             for (long auctionId : due) {
                 List<Map<String, Object>> closed = closeOne(connection, auctionId);
-                closed.forEach(events);
+                for (Map<String, Object> event : closed) {
+                    events.send(event);
+                }
             }
             if (lastRunFailed) System.out.println("Auction closer recovered");
             lastRunFailed = false;
         } catch (Exception failure) {
             if (!lastRunFailed) System.err.println("Auction closer failed: " + failure.getMessage());
             lastRunFailed = true;
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -89,9 +94,9 @@ final class JdbcAuctionCloser {
 
             Sale sale = completeSale(connection, auctionId, seller, winner, finalPrice);
             connection.commit();
-            System.out.printf("Auction %d sold for %d, private room %d%n", auctionId, finalPrice, sale.roomId());
-            notifySale(auctionId, seller, winner, finalPrice, sale.roomId());
-            return sale.events();
+            System.out.printf("Auction %d sold for %d, private room %d%n", auctionId, finalPrice, sale.roomId);
+            notifySale(auctionId, seller, winner, finalPrice, sale.roomId);
+            return sale.events;
         } catch (SQLException failure) {
             connection.rollback();
             throw failure;
@@ -108,7 +113,15 @@ final class JdbcAuctionCloser {
                 + "에 낙찰됐어요. 구매자가 결제하면 채팅방에 알려 드려요.", chat);
     }
 
-    record Sale(long roomId, List<Map<String, Object>> events) {}
+    static class Sale {
+        long roomId;
+        List<Map<String, Object>> events;
+
+        Sale(long roomId, List<Map<String, Object>> events) {
+            this.roomId = roomId;
+            this.events = events;
+        }
+    }
 
     static Sale completeSale(Connection connection, long auctionId, UUID seller, UUID winner, long finalPrice)
             throws SQLException {

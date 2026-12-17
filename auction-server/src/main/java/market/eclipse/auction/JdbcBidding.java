@@ -8,9 +8,9 @@ import java.util.Map;
 import java.util.UUID;
 
 final class JdbcBidding {
-    private final java.util.function.Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcBidding(java.util.function.Consumer<Map<String, Object>> events) {
+    JdbcBidding(EventSender events) {
         this.events = events;
     }
 
@@ -30,7 +30,9 @@ final class JdbcBidding {
         catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid bidder"); }
         if (auctionId <= 0 || amount < 1000) return reject(requestId, "Invalid bid");
 
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 Map<String, Object> result = placeLocked(connection, auctionId, bidder, amount, requestId);
@@ -42,7 +44,7 @@ final class JdbcBidding {
                             "bidId", "bidder", "at"))
                         event.put(key, result.get(key));
                     event.put("bidderId", bidder.toString());
-                    events.accept(event);
+                    events.send(event);
 
                     Object previousLeader = result.remove("previousLeaderId");
                     Object title = result.remove("title");
@@ -53,7 +55,7 @@ final class JdbcBidding {
                         outbid.put("title", title);
                         outbid.put("currentPrice", result.get("currentPrice"));
                         outbid.put("memberIds", List.of(previousLeader));
-                        events.accept(outbid);
+                        events.send(outbid);
                         JdbcNotifications.add(previousLeader, "OUTBID", "\"" + title + "\" 경매에서 입찰가가 밀렸어요. 지금 "
                                 + JdbcNotifications.won((Long) result.get("currentPrice")) + "이에요.", "#/product/db-" + auctionId);
                     }
@@ -66,6 +68,8 @@ final class JdbcBidding {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -160,7 +164,9 @@ final class JdbcBidding {
         String sql = "select b.id, b.bidder_id, b.amount, b.created_at, p.nickname "
                 + "from public.bids b left join public.profiles p on p.id = b.bidder_id "
                 + "where b.auction_id = ? order by b.amount desc, b.id desc limit 50";
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             List<Map<String, Object>> bids = new java.util.ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(sql)) {
                 query.setLong(1, auctionId);
@@ -191,17 +197,31 @@ final class JdbcBidding {
             return result;
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
     static String mask(String nickname) {
-        if (nickname == null || nickname.isBlank()) return "익명";
-        int[] letters = nickname.strip().codePoints().toArray();
-        if (letters.length == 1) return "*";
-        StringBuilder masked = new StringBuilder().appendCodePoint(letters[0]);
-        if (letters.length == 2) return masked.append('*').toString();
-        masked.append("*".repeat(letters.length - 2));
-        return masked.appendCodePoint(letters[letters.length - 1]).toString();
+        if (nickname == null || nickname.isBlank()) {
+            return "익명";
+        }
+        String name = nickname.strip();
+        int count = name.codePointCount(0, name.length());
+        if (count == 1) {
+            return "*";
+        }
+        StringBuilder masked = new StringBuilder();
+        masked.appendCodePoint(name.codePointAt(0));
+        if (count == 2) {
+            masked.append('*');
+            return masked.toString();
+        }
+        for (int i = 0; i < count - 2; i++) {
+            masked.append('*');
+        }
+        masked.appendCodePoint(name.codePointBefore(name.length()));
+        return masked.toString();
     }
 
     private static Map<String, Object> reject(String requestId, String message) {

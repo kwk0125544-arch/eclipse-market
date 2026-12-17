@@ -11,23 +11,34 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 final class JdbcPoints {
-    record Item(String id, String label, long price, String description) {}
+    static class Item {
+        String id;
+        String label;
+        long price;
+        String description;
+
+        Item(String id, String label, long price, String description) {
+            this.id = id;
+            this.label = label;
+            this.price = price;
+            this.description = description;
+        }
+    }
     static final Map<String, Item> SHOP = new LinkedHashMap<>();
     static {
         for (Item item : List.of(
                 new Item("bump", "⬆️ 끌어올리기권", 100, "내 상품을 목록 맨 위로 올려요."),
                 new Item("highlight", "🔥 경매 강조 표시권", 200, "내 경매에 24시간 동안 HOT 표시를 달고 먼저 보여 줘요.")))
-            SHOP.put(item.id(), item);
+            SHOP.put(item.id, item);
     }
     static final String MOLE_EMOTICONS = "mole-emoticons";
     private static final long HIGHLIGHT_HOURS = 24;
 
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcPoints(Consumer<Map<String, Object>> events) {
+    JdbcPoints(EventSender events) {
         this.events = events;
     }
 
@@ -75,7 +86,9 @@ final class JdbcPoints {
     Map<String, Object> summary(String userText, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             long balance = 0;
             try (PreparedStatement query = connection.prepareStatement(
                     "select balance from public.point_accounts where user_id = ?")) {
@@ -113,7 +126,7 @@ final class JdbcPoints {
             }
             List<Map<String, Object>> shop = new ArrayList<>();
             for (Item item : SHOP.values())
-                shop.add(Map.of("id", item.id(), "label", item.label(), "price", item.price(), "description", item.description()));
+                shop.add(Map.of("id", item.id, "label", item.label, "price", item.price, "description", item.description));
             Map<String, Object> result = reply("POINTS", requestId);
             result.put("balance", balance);
             result.put("items", items);
@@ -123,6 +136,8 @@ final class JdbcPoints {
             return result;
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -131,7 +146,9 @@ final class JdbcPoints {
         if (user == null) return reject(requestId, "Invalid user");
         Item item = SHOP.get(itemId);
         if (item == null) return reject(requestId, "Unknown item");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 try (PreparedStatement ensure = connection.prepareStatement(
@@ -144,29 +161,29 @@ final class JdbcPoints {
                     lock.setObject(1, user);
                     try (ResultSet row = lock.executeQuery()) { row.next(); balance = row.getLong(1); }
                 }
-                if (balance < item.price()) { connection.rollback(); return reject(requestId, "Not enough points"); }
+                if (balance < item.price) { connection.rollback(); return reject(requestId, "Not enough points"); }
                 try (PreparedStatement spend = connection.prepareStatement(
                         "update public.point_accounts set balance = balance - ?, updated_at = now() where user_id = ?")) {
-                    spend.setLong(1, item.price()); spend.setObject(2, user); spend.executeUpdate();
+                    spend.setLong(1, item.price); spend.setObject(2, user); spend.executeUpdate();
                 }
                 int quantity;
                 try (PreparedStatement add = connection.prepareStatement(
                         "insert into public.user_items(user_id, item_id, quantity) values (?, ?, 1) "
                         + "on conflict (user_id, item_id) do update set quantity = user_items.quantity + 1 returning quantity")) {
-                    add.setObject(1, user); add.setString(2, item.id());
+                    add.setObject(1, user); add.setString(2, item.id);
                     try (ResultSet row = add.executeQuery()) { row.next(); quantity = row.getInt(1); }
                 }
                 try (PreparedStatement ledger = connection.prepareStatement(
                         "insert into public.point_ledger(user_id, amount, reason, ref) values (?, ?, 'ITEM', ?)")) {
-                    ledger.setObject(1, user); ledger.setLong(2, -item.price());
-                    ledger.setString(3, item.id() + ":" + UUID.randomUUID());
+                    ledger.setObject(1, user); ledger.setLong(2, -item.price);
+                    ledger.setString(3, item.id + ":" + UUID.randomUUID());
                     ledger.executeUpdate();
                 }
                 connection.commit();
                 Map<String, Object> result = reply("ITEM_BOUGHT", requestId);
-                result.put("itemId", item.id());
+                result.put("itemId", item.id);
                 result.put("quantity", quantity);
-                result.put("balance", balance - item.price());
+                result.put("balance", balance - item.price);
                 return result;
             } catch (SQLException failure) {
                 connection.rollback();
@@ -174,6 +191,8 @@ final class JdbcPoints {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -182,7 +201,9 @@ final class JdbcPoints {
         if (user == null) return reject(requestId, "Invalid user");
         if (!SHOP.containsKey(itemId)) return reject(requestId, "Unknown item");
         boolean highlight = itemId.equals("highlight");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 try (PreparedStatement product = connection.prepareStatement(
@@ -228,7 +249,7 @@ final class JdbcPoints {
                 event.put("productId", productId);
                 event.put("bumpedAt", bumpedAt == null ? null : bumpedAt.toString());
                 event.put("highlightUntil", highlightUntil == null ? null : highlightUntil.toString());
-                events.accept(event);
+                events.send(event);
 
                 Map<String, Object> result = reply("ITEM_USED", requestId);
                 result.putAll(event);
@@ -241,19 +262,25 @@ final class JdbcPoints {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
     boolean hasMoleEmoticons(String userText) {
         UUID user = user(userText);
         if (user == null) return false;
-        try (Connection connection = Db.connect();
-             PreparedStatement query = connection.prepareStatement(
-                     "select 1 from public.user_items where user_id = ? and item_id = ? and quantity > 0")) {
-            query.setObject(1, user); query.setString(2, MOLE_EMOTICONS);
-            try (ResultSet row = query.executeQuery()) { return row.next(); }
+        Connection connection = null;
+        try {
+            connection = Db.connect();
+            try (PreparedStatement query = connection.prepareStatement( "select 1 from public.user_items where user_id = ? and item_id = ? and quantity > 0")) {
+                query.setObject(1, user); query.setString(2, MOLE_EMOTICONS);
+                try (ResultSet row = query.executeQuery()) { return row.next(); }
+            }
         } catch (SQLException unavailable) {
             return false;
+        } finally {
+            Db.release(connection);
         }
     }
 }

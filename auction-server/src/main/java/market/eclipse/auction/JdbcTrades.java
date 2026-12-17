@@ -31,18 +31,23 @@ final class JdbcTrades {
                 + "or exists(select 1 from public.bids b where b.auction_id=p.id and b.bidder_id=?))) "
                 + "or (a.product_id is null and p.status='SOLD' and (t.seller_id=? or t.buyer_id=?)) "
                 + "order by coalesce(a.ends_at, t.created_at) desc limit 50";
-        try (Connection connection = Db.connect();
-             PreparedStatement query = connection.prepareStatement(sql)) {
-            for (int index = 1; index <= 7; index++) query.setObject(index, member);
-            List<Map<String, Object>> products = new ArrayList<>();
-            try (ResultSet row = query.executeQuery()) {
-                while (row.next()) products.add(product(row));
+        Connection connection = null;
+        try {
+            connection = Db.connect();
+            try (PreparedStatement query = connection.prepareStatement(sql)) {
+                for (int index = 1; index <= 7; index++) query.setObject(index, member);
+                List<Map<String, Object>> products = new ArrayList<>();
+                try (ResultSet row = query.executeQuery()) {
+                    while (row.next()) products.add(product(row));
+                }
+                result.put("type", "CLOSED_PRODUCTS");
+                result.put("products", products);
+                return result;
             }
-            result.put("type", "CLOSED_PRODUCTS");
-            result.put("products", products);
-            return result;
         } catch (SQLException unavailable) {
             return failed(result, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 

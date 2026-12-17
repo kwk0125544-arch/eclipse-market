@@ -8,7 +8,9 @@ const SHOWN = ['productId', 'auctionId', 'roomId', 'messageId', 'amount', 'curre
   'viewCount', 'nickname', 'minimum', 'message', 'content', 'youWon', 'youSold', 'role', 'endsAt', 'version'];
 
 function short(value) {
-  if (typeof value === 'string') return value.length > 28 ? `${value.slice(0, 28)}…` : value;
+  if (typeof value === 'string' && value.length > 28) {
+    return value.slice(0, 28) + '…';
+  }
   return value;
 }
 
@@ -20,23 +22,34 @@ export function summary(message) {
     if (value === undefined || value === null || value === '') continue;
     if (key === 'message' && typeof value === 'object') value = value.content;
     if (typeof value === 'object') continue;
-    parts.push(`${key}=${short(value)}`);
+    parts.push(key + '=' + short(value));
   }
   if (message.address || message.recipient || message.phone) parts.push('배송지=(가림)');
   return parts.join(' ');
 }
 
-const pad = n => String(n).padStart(2, '0');
+function pad(number, size) {
+  return String(number).padStart(size, '0');
+}
+
 function clock(date) {
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, '0')}`;
+  return pad(date.getHours(), 2) + ':' + pad(date.getMinutes(), 2) + ':' + pad(date.getSeconds(), 2)
+    + '.' + pad(date.getMilliseconds(), 3);
 }
 
 export function demoLog(from, to, via, type, detail = '') {
   if (!demoLogOn) return;
   const now = new Date();
-  console.log(`${clock(now)}  [${from} → ${to}] ${via.padEnd(9)} ${type}${detail ? '  ' + detail : ''}`);
+  let line = clock(now) + '  [' + from + ' → ' + to + '] ' + via.padEnd(9) + ' ' + type;
+  if (detail) {
+    line += '  ' + detail;
+  }
+  console.log(line);
   if (file) {
-    try { appendFileSync(file, JSON.stringify({ t: now.getTime(), src: 'node', from, to, via, type, detail }) + '\n'); }
-    catch { }
+    const record = { t: now.getTime(), src: 'node', from: from, to: to, via: via, type: type, detail: detail };
+    try {
+      appendFileSync(file, JSON.stringify(record) + '\n');
+    } catch (error) {
+    }
   }
 }

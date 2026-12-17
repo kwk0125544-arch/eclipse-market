@@ -4,9 +4,9 @@ import java.sql.*;
 import java.util.*;
 
 final class JdbcChat {
-    private final java.util.function.Consumer<Map<String, Object>> events;
+    private final EventSender events;
 
-    JdbcChat(java.util.function.Consumer<Map<String, Object>> events) {
+    JdbcChat(EventSender events) {
         this.events = events;
     }
 
@@ -42,7 +42,9 @@ final class JdbcChat {
         UUID buyer;
         try { buyer = userId(buyerText); }
         catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
-        try (Connection connection = connect()) {
+        Connection connection = null;
+        try {
+            connection = connect();
             connection.setAutoCommit(false);
             try {
                 try (PreparedStatement lock = connection.prepareStatement("select pg_advisory_xact_lock(?)")) {
@@ -72,7 +74,7 @@ final class JdbcChat {
                 event.put("type", "CHAT_ROOM_CREATED");
                 event.put("roomId", roomId);
                 event.put("memberIds", List.of(seller.toString()));
-                events.accept(event);
+                events.send(event);
                 Map<String, Object> result = reply("CHAT_ROOM_OPENED", requestId);
                 result.put("roomId", roomId);
                 result.put("sellerId", seller.toString());
@@ -81,7 +83,9 @@ final class JdbcChat {
                 connection.rollback();
                 return error(requestId, "채팅방을 만들 수 없습니다.");
             }
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
+        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+            Db.release(connection);
+        }
     }
 
     static long inquiryRoom(Connection connection, long productId, UUID seller, UUID buyer) throws SQLException {
@@ -150,34 +154,40 @@ final class JdbcChat {
                 + "else content end as content,created_at from public.messages "
                 + "where room_id=r.id order by id desc limit 1) last on true "
                 + "where mine.user_id=? order by coalesce(last.created_at,r.created_at) desc";
-        try (Connection connection = connect(); PreparedStatement query = connection.prepareStatement(sql)) {
-            query.setObject(1, member); query.setObject(2, member);
-            List<Map<String, Object>> rooms = new ArrayList<>();
-            try (ResultSet row = query.executeQuery()) {
-                while (row.next()) {
-                    Map<String, Object> room = new HashMap<>();
-                    room.put("id", row.getLong("id"));
-                    room.put("product_id", row.getLong("product_id"));
-                    room.put("room_type", row.getString("room_type"));
-                    room.put("product_status", row.getString("product_status"));
-                    room.put("has_trade", row.getBoolean("has_trade"));
-                    room.put("title", row.getString("title"));
-                    room.put("price", row.getLong("price"));
-                    room.put("image_path", row.getString("image_path"));
-                    room.put("other_id", row.getString("other_id"));
-                    room.put("other_name", row.getString("other_name"));
-                    room.put("last_message", row.getString("last_message"));
-                    Timestamp last = row.getTimestamp("last_time");
-                    room.put("last_time", last == null ? null : last.toInstant().toString());
-                    room.put("last_message_id", row.getLong("last_message_id"));
-                    room.put("unread", row.getLong("unread"));
-                    rooms.add(room);
+        Connection connection = null;
+        try {
+            connection = connect();
+            try (PreparedStatement query = connection.prepareStatement(sql)) {
+                query.setObject(1, member); query.setObject(2, member);
+                List<Map<String, Object>> rooms = new ArrayList<>();
+                try (ResultSet row = query.executeQuery()) {
+                    while (row.next()) {
+                        Map<String, Object> room = new HashMap<>();
+                        room.put("id", row.getLong("id"));
+                        room.put("product_id", row.getLong("product_id"));
+                        room.put("room_type", row.getString("room_type"));
+                        room.put("product_status", row.getString("product_status"));
+                        room.put("has_trade", row.getBoolean("has_trade"));
+                        room.put("title", row.getString("title"));
+                        room.put("price", row.getLong("price"));
+                        room.put("image_path", row.getString("image_path"));
+                        room.put("other_id", row.getString("other_id"));
+                        room.put("other_name", row.getString("other_name"));
+                        room.put("last_message", row.getString("last_message"));
+                        Timestamp last = row.getTimestamp("last_time");
+                        room.put("last_time", last == null ? null : last.toInstant().toString());
+                        room.put("last_message_id", row.getLong("last_message_id"));
+                        room.put("unread", row.getLong("unread"));
+                        rooms.add(room);
+                    }
                 }
+                Map<String, Object> result = reply("CHAT_ROOMS", requestId);
+                result.put("rooms", rooms);
+                return result;
             }
-            Map<String, Object> result = reply("CHAT_ROOMS", requestId);
-            result.put("rooms", rooms);
-            return result;
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
+        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+            Db.release(connection);
+        }
     }
 
     Map<String, Object> history(long roomId, String userText, String requestId) {
@@ -185,7 +195,9 @@ final class JdbcChat {
         try { member = userId(userText); }
         catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
         if (roomId <= 0) return error(requestId, "Invalid room");
-        try (Connection connection = connect()) {
+        Connection connection = null;
+        try {
+            connection = connect();
             if (!isMember(connection, roomId, member)) return error(requestId, "Not a room member");
             List<Map<String, Object>> messages = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
@@ -202,7 +214,9 @@ final class JdbcChat {
             Map<String, Object> result = reply("CHAT_HISTORY", requestId);
             result.put("messages", messages);
             return result;
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
+        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+            Db.release(connection);
+        }
     }
 
     Map<String, Object> markRead(long roomId, String userText, long messageId, String requestId) {
@@ -211,23 +225,26 @@ final class JdbcChat {
         catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
         if (roomId <= 0 || messageId <= 0) return error(requestId, "Invalid message");
         long readId;
-        try (Connection connection = connect(); PreparedStatement update = connection.prepareStatement(
-                "update public.chat_room_members set last_read_id=greatest(last_read_id,least(?,"
-                + "coalesce((select max(id) from public.messages where room_id=?),0))) "
-                + "where room_id=? and user_id=? returning last_read_id")) {
-            update.setLong(1, messageId); update.setLong(2, roomId);
-            update.setLong(3, roomId); update.setObject(4, member);
-            try (ResultSet row = update.executeQuery()) {
-                if (!row.next()) return error(requestId, "Not a room member");
-                readId = row.getLong(1);
+        Connection connection = null;
+        try {
+            connection = connect();
+            try (PreparedStatement update = connection.prepareStatement( "update public.chat_room_members set last_read_id=greatest(last_read_id,least(?," + "coalesce((select max(id) from public.messages where room_id=?),0))) " + "where room_id=? and user_id=? returning last_read_id")) {
+                update.setLong(1, messageId); update.setLong(2, roomId);
+                update.setLong(3, roomId); update.setObject(4, member);
+                try (ResultSet row = update.executeQuery()) {
+                    if (!row.next()) return error(requestId, "Not a room member");
+                    readId = row.getLong(1);
+                }
             }
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
+        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+            Db.release(connection);
+        }
         Map<String, Object> event = new HashMap<>();
         event.put("type", "CHAT_READ");
         event.put("roomId", roomId);
         event.put("messageId", readId);
         event.put("memberIds", List.of(member.toString()));
-        events.accept(event);
+        events.send(event);
         Map<String, Object> result = reply("CHAT_READ_SAVED", requestId);
         result.put("messageId", readId);
         return result;
@@ -239,7 +256,9 @@ final class JdbcChat {
         catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
         if (roomId <= 0 || content == null || content.isBlank() || content.length() > 2000)
             return error(requestId, "Invalid message");
-        try (Connection connection = connect()) {
+        Connection connection = null;
+        try {
+            connection = connect();
             connection.setAutoCommit(false);
             try {
                 if (!isMember(connection, roomId, member)) {
@@ -266,7 +285,7 @@ final class JdbcChat {
                 event.put("type", "CHAT_MESSAGE");
                 event.put("message", saved);
                 event.put("memberIds", members);
-                events.accept(event);
+                events.send(event);
                 Map<String, Object> result = reply("CHAT_MESSAGE_SAVED", requestId);
                 result.put("message", saved);
                 result.put("memberIds", members);
@@ -275,7 +294,9 @@ final class JdbcChat {
                 connection.rollback();
                 return error(requestId, "메시지를 저장할 수 없습니다.");
             }
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
+        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+            Db.release(connection);
+        }
     }
 
     private static boolean isMember(Connection connection, long roomId, UUID user) throws SQLException {

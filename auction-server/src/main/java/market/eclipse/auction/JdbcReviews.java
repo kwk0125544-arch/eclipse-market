@@ -10,11 +10,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 final class JdbcReviews {
     static final long AUTO_COMPLETE_MINUTES = autoCompleteMinutes();
-    private final Consumer<Map<String, Object>> events;
+    private final EventSender events;
     private boolean lastAutoFailed;
 
     private static long autoCompleteMinutes() {
@@ -26,7 +25,7 @@ final class JdbcReviews {
         }
     }
 
-    JdbcReviews(Consumer<Map<String, Object>> events) {
+    JdbcReviews(EventSender events) {
         this.events = events;
     }
 
@@ -52,13 +51,15 @@ final class JdbcReviews {
         event.put("type", "TRADE_UPDATED");
         event.put("productId", productId);
         event.put("memberIds", List.of(seller.toString(), buyer.toString()));
-        events.accept(event);
+        events.send(event);
     }
 
     Map<String, Object> info(String userText, long roomId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             long productId;
             String roomType, saleType, status;
             UUID seller, other;
@@ -120,13 +121,17 @@ final class JdbcReviews {
             return result;
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
     Map<String, Object> sellTo(String userText, long roomId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 long productId, price;
@@ -170,7 +175,7 @@ final class JdbcReviews {
                 Map<String, Object> listChanged = new HashMap<>();
                 listChanged.put("type", "PRODUCT_UPDATED");
                 listChanged.put("productId", productId);
-                events.accept(listChanged);
+                events.send(listChanged);
                 JdbcNotifications.aboutProduct(buyer, "SOLD_TO_YOU", productId,
                         "{title} 판매자가 거래를 확정했어요. 물건을 받으면 채팅방에서 거래 완료를 눌러 주세요.", "#/chat/server-room-" + roomId);
                 Map<String, Object> result = reply("TRADE_SOLD", requestId);
@@ -182,13 +187,17 @@ final class JdbcReviews {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
     Map<String, Object> complete(String userText, long productId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 UUID seller;
@@ -231,6 +240,8 @@ final class JdbcReviews {
             }
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -247,7 +258,9 @@ final class JdbcReviews {
     }
 
     void completeOverdue() {
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             List<Long> due = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
                     "select t.product_id from public.transactions t join public.payments pay on pay.transaction_id = t.id "
@@ -263,6 +276,8 @@ final class JdbcReviews {
         } catch (Exception failure) {
             if (!lastAutoFailed) System.err.println("Automatic trade completion failed: " + failure.getMessage());
             lastAutoFailed = true;
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -296,7 +311,9 @@ final class JdbcReviews {
                     "결제 후 " + days + "이 지나 거래가 자동으로 완료됐어요. 이제 판매자 후기를 남길 수 있어요.",
                     "결제 후 " + days + "이 지나 거래가 자동으로 완료됐어요.");
             connection.commit();
-            notices.forEach(events);
+            for (Map<String, Object> event : notices) {
+                events.send(event);
+            }
             tradeChanged(productId, seller, buyer);
             String link = roomId == null ? "#/product/db-" + productId : "#/chat/server-room-" + roomId;
             JdbcNotifications.aboutProduct(buyer, "TRADE_AUTO_DONE", productId,
@@ -317,7 +334,9 @@ final class JdbcReviews {
         if (rating < 1 || rating > 5) return reject(requestId, "Invalid rating");
         String text = content == null ? "" : content.strip();
         if (text.length() > 500) return reject(requestId, "Review too long");
-        try (Connection connection = Db.connect()) {
+        Connection connection = null;
+        try {
+            connection = Db.connect();
             long transactionId;
             UUID seller;
             try (PreparedStatement query = connection.prepareStatement(
@@ -343,6 +362,8 @@ final class JdbcReviews {
             return reply("REVIEW_SAVED", requestId);
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 
@@ -351,16 +372,19 @@ final class JdbcReviews {
         for (String text : sellerTexts) { UUID seller = user(text); if (seller != null && sellers.size() < 200) sellers.add(seller); }
         Map<String, Object> ratings = new HashMap<>();
         if (!sellers.isEmpty()) {
-            try (Connection connection = Db.connect();
-                 PreparedStatement query = connection.prepareStatement(
-                         "select seller_id, round(avg(rating)::numeric, 1), count(*) from public.reviews "
-                         + "where seller_id = any(?) group by seller_id")) {
-                query.setArray(1, connection.createArrayOf("uuid", sellers.toArray()));
-                try (ResultSet row = query.executeQuery()) {
-                    while (row.next()) ratings.put(row.getString(1), Map.of("average", row.getDouble(2), "count", row.getLong(3)));
+            Connection connection = null;
+            try {
+                connection = Db.connect();
+                try (PreparedStatement query = connection.prepareStatement( "select seller_id, round(avg(rating)::numeric, 1), count(*) from public.reviews " + "where seller_id = any(?) group by seller_id")) {
+                    query.setArray(1, connection.createArrayOf("uuid", sellers.toArray()));
+                    try (ResultSet row = query.executeQuery()) {
+                        while (row.next()) ratings.put(row.getString(1), Map.of("average", row.getDouble(2), "count", row.getLong(3)));
+                    }
                 }
             } catch (SQLException unavailable) {
                 return reject(requestId, "Database unavailable");
+            } finally {
+                Db.release(connection);
             }
         }
         Map<String, Object> result = reply("SELLER_RATINGS", requestId);
@@ -371,29 +395,31 @@ final class JdbcReviews {
     Map<String, Object> reviewsOf(String sellerText, String requestId) {
         UUID seller = user(sellerText);
         if (seller == null) return reject(requestId, "Invalid user");
-        try (Connection connection = Db.connect();
-             PreparedStatement query = connection.prepareStatement(
-                     "select rv.rating, rv.content, rv.created_at, b.nickname, p.title from public.reviews rv "
-                     + "left join public.profiles b on b.id = rv.buyer_id join public.products p on p.id = rv.product_id "
-                     + "where rv.seller_id = ? order by rv.created_at desc limit 5")) {
-            query.setObject(1, seller);
-            List<Map<String, Object>> reviews = new ArrayList<>();
-            try (ResultSet row = query.executeQuery()) {
-                while (row.next()) {
-                    Map<String, Object> review = new HashMap<>();
-                    review.put("rating", row.getInt(1));
-                    review.put("content", row.getString(2));
-                    review.put("at", row.getTimestamp(3).toInstant().toString());
-                    review.put("buyer", JdbcBidding.mask(row.getString(4)));
-                    review.put("product", row.getString(5));
-                    reviews.add(review);
+        Connection connection = null;
+        try {
+            connection = Db.connect();
+            try (PreparedStatement query = connection.prepareStatement( "select rv.rating, rv.content, rv.created_at, b.nickname, p.title from public.reviews rv " + "left join public.profiles b on b.id = rv.buyer_id join public.products p on p.id = rv.product_id " + "where rv.seller_id = ? order by rv.created_at desc limit 5")) {
+                query.setObject(1, seller);
+                List<Map<String, Object>> reviews = new ArrayList<>();
+                try (ResultSet row = query.executeQuery()) {
+                    while (row.next()) {
+                        Map<String, Object> review = new HashMap<>();
+                        review.put("rating", row.getInt(1));
+                        review.put("content", row.getString(2));
+                        review.put("at", row.getTimestamp(3).toInstant().toString());
+                        review.put("buyer", JdbcBidding.mask(row.getString(4)));
+                        review.put("product", row.getString(5));
+                        reviews.add(review);
+                    }
                 }
+                Map<String, Object> result = reply("SELLER_REVIEWS", requestId);
+                result.put("reviews", reviews);
+                return result;
             }
-            Map<String, Object> result = reply("SELLER_REVIEWS", requestId);
-            result.put("reviews", reviews);
-            return result;
         } catch (SQLException unavailable) {
             return reject(requestId, "Database unavailable");
+        } finally {
+            Db.release(connection);
         }
     }
 }
