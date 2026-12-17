@@ -65,23 +65,40 @@
   const screenButton = () => {
     if (mode === 'won') {
       if (reward && reward.unlockedEmoticons) {
-        return '<div class="mole-coupon"><b>🐹 두더지 이모티콘 6종 해금</b><small>채팅의 이모티콘 버튼에서 보낼 수 있어요</small></div><a class="btn primary" href="#/chat">채팅에서 써 보기</a>';
+        return '<div class="mole-coupon"><b>🐹 두더지 이모티콘 6종 해금</b><small>채팅의 이모티콘 버튼에서 보낼 수 있어요</small></div>' +
+          '<a class="btn primary" href="#/chat">채팅에서 써 보기</a>';
       }
       const points = (reward && reward.points) || 0;
       const balance = Number((reward && reward.balance) || 0).toLocaleString('ko-KR');
-      return `<div class="mole-coupon"><b>+${points}P</b><small>보유 포인트 ${balance}P</small></div><a class="btn primary" href="#/points">포인트 상점 가기</a>`;
+      return `<div class="mole-coupon"><b>+${points}P</b><small>보유 포인트 ${balance}P</small></div>` +
+        '<a class="btn primary" href="#/points">포인트 상점 가기</a>';
     }
     if (mode === 'intro') return '<button class="btn primary" data-mole="start">게임 시작</button>';
     if (mode === 'clear') return '<button class="btn primary" data-mole="next">다음 단계 도전</button>';
     return '';
   };
   // 지금 상태(mode)에 맞게 게임 화면을 다시 그린다.
+  // 구멍 하나: 지금 올라온 구멍이면 두더지나 폭탄을 보여 준다.
+  const hole = i => {
+    if (i !== active) {
+      return `<button type="button" class="mole-hole" data-hole="${i}" aria-label="빈 구멍"></button>`;
+    }
+    let label = '두더지';
+    let content = `<span class="mole-pit">${mole(hit)}</span>`;
+    if (bomb) {
+      label = '폭탄';
+      content = '💣';
+    }
+    return `<button type="button" class="mole-hole up${hit ? ' hit' : ''}" data-hole="${i}" aria-label="${label}">${content}</button>`;
+  };
   const view = () => {
     if (!root || !root.isConnected) return;
     const config = STAGE_CONFIG[stage];
     if (mode !== 'playing') {
       const screens = {
-        intro: [mole(false), '5단계 두더지 잡고<br>두더지 이모티콘 받자!', `처음 클리어하면 두더지 이모티콘 6종을 무료로, 그다음부터는 클리어할 때마다 ${REWARD_POINTS}포인트를 줘요. 한국 시간 기준 하루 한 번 참여할 수 있고, 시작하면 오늘의 참여권을 사용합니다.`],
+        intro: [mole(false), '5단계 두더지 잡고<br>두더지 이모티콘 받자!',
+          `처음 클리어하면 두더지 이모티콘 6종을 무료로, 그다음부터는 클리어할 때마다 ${REWARD_POINTS}포인트를 줘요. ` +
+          '한국 시간 기준 하루 한 번 참여할 수 있고, 시작하면 오늘의 참여권을 사용합니다.'],
         blocked: [mole(false), '오늘은 이미 참여했어요', '내일 다시 도전해 주세요.'],
         checking: ['⏳', '기록 확인 중…', '서버에서 이번 단계 기록을 확인하고 있어요.'],
         clear: ['🎉', `Stage ${stage + 1} 클리어!`, '다음 단계는 두더지가 더 빠르게 등장해요.'],
@@ -91,16 +108,19 @@
       };
       const [icon, title, text] = screens[mode] || screens.intro;
       const action = screenButton();
+      const safeText = text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
       root.innerHTML = `<section class="mole-panel mole-center"><span class="mole-icon">${icon}</span>` +
-        `<p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</p>${action}<div class="mole-notice" role="status" hidden>` +
-        `</div></section>`;
+        `<p class="mole-eyebrow">ECLIPSE MARKET EVENT</p><h1>${title}</h1><p>${safeText}</p>${action}` +
+        '<div class="mole-notice" role="status" hidden></div></section>';
       return;
     }
-    root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b>` +
-      `</span><span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b>` +
-      `</span></div><div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%">` +
-      `</span></div><p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p><div class="mole-board" aria-label="두더지 구멍 9개">${Array.from({ length: 9 }, (_, i) => `<button type="button" class="mole-hole${i === active ? ' up' : ''}${i === active && hit ? ' hit' : ''}" data-hole="${i}" aria-label="${i === active ? bomb ? '폭탄' : '두더지' : '빈 구멍'}">${i === active ? bomb ? '💣' : `<span class="mole-pit">${mole(hit)}</span>` : ''}</button>`).join('')}</div>` +
-      `<div class="mole-notice" role="status" hidden></div></section>`;
+    const holes = Array.from({ length: 9 }, (_, i) => hole(i)).join('');
+    root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b></span>` +
+      `<span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b></span></div>` +
+      `<div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%"></span></div>` +
+      '<p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p>' +
+      `<div class="mole-board" aria-label="두더지 구멍 9개">${holes}</div>` +
+      '<div class="mole-notice" role="status" hidden></div></section>';
   };
   const endStage = async success => {
     clearTimers();
@@ -128,7 +148,8 @@
         reward = result;
         mode = 'won';
         view();
-        window.dispatchEvent(new CustomEvent('mole:complete', { detail: { stages: 5, unlockedEmoticons: result.unlockedEmoticons, points: result.points, balance: result.balance } }));
+        const detail = { stages: 5, unlockedEmoticons: result.unlockedEmoticons, points: result.points, balance: result.balance };
+        window.dispatchEvent(new CustomEvent('mole:complete', { detail: detail }));
       } else {
         mode = 'clear';
         view();

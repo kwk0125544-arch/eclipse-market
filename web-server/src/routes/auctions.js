@@ -1,7 +1,10 @@
 // 경매 API: 입찰하기, 입찰 기록
 import express from 'express';
 import { randomUUID } from 'node:crypto';
-import { MAX_PRICE, NOT_CONFIGURED, UNAVAILABLE, bodyOf, copyWithout, createPublicClient, optionalUser, positiveId, readAccessToken, safe, supabase } from '../common.js';
+import {
+  MAX_PRICE, NOT_CONFIGURED, UNAVAILABLE, bodyOf, copyWithout, createPublicClient, optionalUser,
+  positiveId, readAccessToken, safe, supabase
+} from '../common.js';
 import { requestAuctionServer } from '../auction-client.js';
 
 const router = express.Router();

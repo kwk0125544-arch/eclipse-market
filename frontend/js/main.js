@@ -2,6 +2,22 @@
 
 // 시작 부분: 화면 그리기(render), 클릭·입력 처리, 처음 실행할 일
 
+// 사용 방법 안내 창
+function showGuide() {
+  const steps = [
+    '마음에 드는 상품을 검색하거나 둘러보세요.',
+    '일반 상품은 즉시구매로 결제하거나 판매자와 채팅해 보세요.',
+    '경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.',
+    '입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.',
+    '결제한 뒤에는 배송지를 입력해 주세요. 판매자와 나만 볼 수 있어요.',
+    '결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.'
+  ];
+  openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p>` +
+    `<ol>${steps.map(step => `<li>${step}</li>`).join('')}</ol>` +
+    '<p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p>' +
+    '<button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>');
+}
+
 // 주소에 맞는 화면 그리기
 function render() {
   const [page, id] = route();
@@ -26,7 +42,9 @@ function render() {
   else if (page === 'notifications') renderAlerts();
   else renderHome(page);
   restoreChatDraft(draft);
-  const nav = page === 'points' ? 'points' : page === 'event' ? 'event' : page === 'auction' ? 'auction' : page === 'market' ? 'sale' : 'all';
+  // 위쪽 메뉴에서 지금 화면에 맞는 칸을 표시한다.
+  const navNames = { points: 'points', event: 'event', auction: 'auction', market: 'sale' };
+  const nav = navNames[page] || 'all';
   document.querySelectorAll('[data-nav]').forEach(link => link.classList.toggle('active', link.dataset.nav === nav));
   document.querySelectorAll('.mobile-nav a').forEach(link => link.classList.toggle('active', link.hash === `#/${page || ''}`));
   showChatDot();
@@ -98,7 +116,15 @@ document.addEventListener('click', event => {
   if (action === 'filter-type') {
     ui.listType = button.dataset.type;
     ui.shown = 10;
-    if (ui.search) renderHome('search'); else navigate(ui.listType === 'auction' ? '#/auction' : ui.listType === 'sale' ? '#/market' : '#/');
+    if (ui.search) {
+      renderHome('search');
+    } else if (ui.listType === 'auction') {
+      navigate('#/auction');
+    } else if (ui.listType === 'sale') {
+      navigate('#/market');
+    } else {
+      navigate('#/');
+    }
   }
   if (action === 'more') {
     ui.shown += 10;
@@ -114,32 +140,46 @@ document.addEventListener('click', event => {
   }
   if (action === 'buy-item') pointAction(`/api/items/${encodeURIComponent(button.dataset.item)}/buy`, null, '이용권을 샀어요. 내 상품 상세 화면에서 쓸 수 있어요.');
   if (action === 'use-item') useItem(button.dataset.item, Number(button.dataset.product));
-  if (action === 'sell-to') tradeAction(`/api/chat/rooms/${button.dataset.room}/sell`, null, '판매를 확정했어요. 구매자가 물건을 받고 거래 완료를 누르면 끝나요.', Number(button.dataset.room));
-  if (action === 'complete-trade') tradeAction(`/api/trades/${button.dataset.product}/complete`, null, '거래 완료! 이제 후기를 남길 수 있어요.', Number(button.dataset.room));
+  if (action === 'sell-to') {
+    tradeAction(`/api/chat/rooms/${button.dataset.room}/sell`, null, '판매를 확정했어요. 구매자가 물건을 받고 거래 완료를 누르면 끝나요.', Number(button.dataset.room));
+  }
+  if (action === 'complete-trade') {
+    tradeAction(`/api/trades/${button.dataset.product}/complete`, null, '거래 완료! 이제 후기를 남길 수 있어요.', Number(button.dataset.room));
+  }
   if (action === 'write-review') showReviewForm(button.dataset.product, button.dataset.room);
   if (action === 'review-star') {
     ui.reviewRating = Number(button.dataset.star);
-    document.querySelectorAll('[data-action="review-star"]').forEach(star => star.classList.toggle('on', Number(star.dataset.star) <= ui.reviewRating));
+    document.querySelectorAll('[data-action="review-star"]').forEach(star => {
+      star.classList.toggle('on', Number(star.dataset.star) <= ui.reviewRating);
+    });
   }
-  if (action === 'submit-review') tradeAction(`/api/trades/${button.dataset.product}/review`, { rating: ui.reviewRating, content: reviewText() }, '후기를 남겼어요. 고마워요!', Number(button.dataset.room)).then(ok => { if (ok) dialog.close(); });
-  if (action === 'remove-product') openModal(`${modalHeading('상품을 내릴까요?')}<p>내린 상품은 목록에서 사라지고 다시 올릴 수 없어요.</p>` +
-    `<div class="action-row"><button class="btn" data-action="close">취소</button><button class="btn primary" data-action="confirm-remove" data-id="${escapeHtml(id)}">내리기</button>` +
-    `</div>`);
+  if (action === 'submit-review') {
+    const review = { rating: ui.reviewRating, content: reviewText() };
+    tradeAction(`/api/trades/${button.dataset.product}/review`, review, '후기를 남겼어요. 고마워요!', Number(button.dataset.room)).then(ok => {
+      if (ok) dialog.close();
+    });
+  }
+  if (action === 'remove-product') {
+    openModal(`${modalHeading('상품을 내릴까요?')}<p>내린 상품은 목록에서 사라지고 다시 올릴 수 없어요.</p>` +
+      '<div class="action-row"><button class="btn" data-action="close">취소</button>' +
+      `<button class="btn primary" data-action="confirm-remove" data-id="${escapeHtml(id)}">내리기</button></div>`);
+  }
   if (action === 'confirm-remove') removeProduct(getProduct(id));
   if (action === 'increment') {
     const input = document.querySelector('#bid-amount');
     const product = getProduct(route()[1]);
-    input.value = product.buyNow ? Math.min(Number(input.value) + Number(button.dataset.amount), product.buyNow) : Number(input.value) + Number(button.dataset.amount);
+    let amount = Number(input.value) + Number(button.dataset.amount);
+    if (product.buyNow) {
+      amount = Math.min(amount, product.buyNow); // 즉시구매가보다 높게는 못 올린다.
+    }
+    input.value = amount;
   }
   if (action === 'buy') showCheckout(id);
   if (action === 'pay-trade') showTradeCheckout(id);
   if (action === 'shipping') showShipping(id);
   if (action === 'find-postcode') findPostcode(button);
   if (action === 'chat') goChat(id);
-  if (action === 'guide') openModal(`${modalHeading('이클립스 마켓 사용하기')}<p>전국 어디서든, 좋아하는 물건으로 연결되는 곳.</p><ol>` +
-    `<li>마음에 드는 상품을 검색하거나 둘러보세요.</li><li>일반 상품은 즉시구매로 결제하거나 판매자와 채팅해 보세요.</li><li>경매 상품은 입찰하거나 즉시구매로 결제할 수 있어요.</li>` +
-    `<li>입찰로 낙찰받으면 거래 채팅방에서 결제해 주세요.</li><li>결제한 뒤에는 배송지를 입력해 주세요. 판매자와 나만 볼 수 있어요.</li><li>결제나 판매 확정이 끝나면 채팅방에서 배송을 이야기하고, 물건을 받은 뒤 거래 완료를 눌러 주세요.</li>` +
-    `</ol><p class="note">입찰, 채팅, 찜, 구매는 로그인한 뒤에 할 수 있어요. 결제는 모의 결제라 실제 돈은 나가지 않아요.</p><button class="btn primary" style="width:100%;margin-top:20px" data-action="close">둘러보기</button>`);
+  if (action === 'guide') showGuide();
 });
 
 document.querySelector('#search-form').addEventListener('submit', event => {

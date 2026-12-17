@@ -8,8 +8,8 @@ function showAuthForm(mode, message = '') {
   openModal(`${modalHeading(title)}
     <form id="auth-form" data-mode="${mode}">
       <label class="field">이메일<input name="email" type="email" autocomplete="email" required></label>
-      <label class="field">비밀번호<input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8"' : ''} required>` +
-    `</label>
+      <label class="field">비밀번호<input name="password" type="password"` +
+    ` autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8"' : ''} required></label>
       ${signup ? '<label class="field">닉네임<input name="nickname" minlength="2" maxlength="40" required></label>' : ''}
       <p class="note" role="status">${escapeHtml(message)}</p>
       <div class="action-row">
@@ -68,7 +68,10 @@ async function loadMyActivity(userId) {
   }
 }
 
-const alertIcons = { OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝', TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳', SHIPPING: '📦', SHIPPING_EDITED: '✏️' };
+const alertIcons = {
+  OUTBID: '🔨', ENDING: '⏰', WON: '🎉', SOLD: '💰', EXPIRED: '⌛', SOLD_TO_YOU: '🤝',
+  TRADE_DONE: '✅', REVIEW: '⭐', SALE_PAID: '💰', PAID: '💳', SHIPPING: '📦', SHIPPING_EDITED: '✏️'
+};
 
 function showAlertBadge() {
   const count = document.querySelector('#alert-count');
@@ -110,7 +113,8 @@ function greyShownAlerts() {
 
 function renderAlerts() {
   if (!account.user) {
-    app.innerHTML = `<div class="page-title"><h1>알림</h1><p>알림을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
+    app.innerHTML = '<div class="page-title"><h1>알림</h1><p>알림을 보려면 로그인해 주세요.</p></div>' +
+      '<button class="btn primary" data-action="auth-login">로그인</button>';
     return;
   }
   app.innerHTML = `<div class="page-title"><h1>알림</h1><p>입찰, 낙찰, 거래, 후기 소식을 모아 보여 줘요.</p></div>${account.alerts.items.length
@@ -176,9 +180,31 @@ const pointReasons = { MOLE_CLEAR: '두더지 이벤트 클리어', ITEM: '이�
 
 function moleEmoticonsUnlocked() { return Boolean(myPoints.info && myPoints.info.moleEmoticons); }
 
+// 포인트 상점의 이용권 하나
+function shopItemCard(item, info) {
+  const disabled = info.balance < item.price ? 'disabled' : '';
+  return `<div class="title-card"><span class="item-name">${escapeHtml(item.label)}</span>` +
+    `<p class="item-desc">${escapeHtml(item.description)}</p><small>보유 ${info.items[item.id] || 0}장 · ${money(item.price)}P</small>` +
+    `<button class="btn primary" data-action="buy-item" data-item="${escapeHtml(item.id)}" ${disabled}>${money(item.price)}P로 사기</button></div>`;
+}
+
+// 포인트 내역 한 줄 (이용권을 샀으면 그 이용권 이름을 보여 준다)
+function pointHistoryItem(entry, info) {
+  let reason = escapeHtml(pointReasons[entry.reason] || entry.reason);
+  if (entry.reason === 'ITEM') {
+    const item = info.shop.find(shopItem => entry.ref.startsWith(`${shopItem.id}:`));
+    reason = `${escapeHtml((item && item.label) || '이용권')} 구매`;
+  }
+  const sign = entry.amount > 0 ? '+' : '';
+  return `<li><span>${reason}</span>` +
+    `<b class="${entry.amount < 0 ? 'minus' : 'plus'}">${sign}${money(entry.amount)}P</b>` +
+    `<time>${new Date(entry.at).toLocaleDateString('ko-KR')} ${timeLabel(entry.at)}</time></li>`;
+}
+
 function renderPoints() {
   if (!account.user) {
-    app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>포인트와 이용권을 보려면 로그인해 주세요.</p></div><button class="btn primary" data-action="auth-login">로그인</button>`;
+    app.innerHTML = '<div class="page-title"><h1>포인트 상점</h1><p>포인트와 이용권을 보려면 로그인해 주세요.</p></div>' +
+      '<button class="btn primary" data-action="auth-login">로그인</button>';
     return;
   }
   if (!myPoints.info) {
@@ -187,10 +213,10 @@ function renderPoints() {
     return;
   }
   const info = myPoints.info;
-  const itemLabel = ref => {
-    const item = info.shop.find(shopItem => ref.startsWith(`${shopItem.id}:`));
-    return (item && item.label) || '이용권';
-  };
+  let history = '<p class="helper">아직 포인트 내역이 없어요.</p>';
+  if (info.history.length) {
+    history = `<ul class="point-history">${info.history.map(entry => pointHistoryItem(entry, info)).join('')}</ul>`;
+  }
   app.innerHTML = `<div class="page-title"><h1>포인트 상점</h1><p>두더지 이벤트로 모은 포인트로 내 상품을 더 많은 사람에게 보여 주세요.</p>` +
     `</div>
     <section class="points-hero"><div><small>보유 포인트</small><strong>${money(info.balance)}<span>P</span>` +
@@ -201,15 +227,8 @@ function renderPoints() {
     `</div></section>
     <section class="section"><div class="section-heading"><div><h2>이용권</h2><p>산 이용권은 내 상품 상세 화면에서 쓸 수 있어요.</p>` +
     `</div></div>
-    <div class="title-grid">${info.shop.map(item => `<div class="title-card"><span class="item-name">${escapeHtml(item.label)}</span>` +
-      `<p class="item-desc">${escapeHtml(item.description)}</p><small>보유 ${info.items[item.id] || 0}장 · ${money(item.price)}P</small>` +
-      `<button class="btn primary" data-action="buy-item" data-item="${escapeHtml(item.id)}" ${info.balance < item.price ? 'disabled' : ''}>${money(item.price)}P로 사기</button>` +
-      `</div>`).join('')}</div>` +
-    `</section>
-    <section class="section"><div class="section-heading"><div><h2>포인트 내역</h2></div></div>${info.history.length ? `<ul class="point-history">${info.history.map(entry => `<li>` +
-      `<span>${entry.reason === 'ITEM' ? `${escapeHtml(itemLabel(entry.ref))} 구매` : escapeHtml(pointReasons[entry.reason] || entry.reason)}</span>` +
-      `<b class="${entry.amount < 0 ? 'minus' : 'plus'}">${entry.amount > 0 ? '+' : ''}${money(entry.amount)}P</b>` +
-      `<time>${new Date(entry.at).toLocaleDateString('ko-KR')} ${timeLabel(entry.at)}</time></li>`).join('')}</ul>` : '<p class="helper">아직 포인트 내역이 없어요.</p>'}</section>`;
+    <div class="title-grid">${info.shop.map(item => shopItemCard(item, info)).join('')}</div></section>
+    <section class="section"><div class="section-heading"><div><h2>포인트 내역</h2></div></div>${history}</section>`;
 }
 
 function promoteButtons(product) {
@@ -219,15 +238,27 @@ function promoteButtons(product) {
   }
   const count = id => (myPoints.info.items && myPoints.info.items[id]) || 0;
   const hot = isHot(product);
-  return `<div class="promote-row"><button class="btn" data-action="use-item" data-item="bump" data-product="${product.databaseId}">⬆️ 끌어올리기 <small>보유 ${count('bump')}장</small>` +
-    `</button>${product.type === 'auction' ? `<button class="btn" data-action="use-item" data-item="highlight" data-product="${product.databaseId}">🔥 ${hot ? '강조 24시간 연장' : '경매 강조 표시'} <small>보유 ${count('highlight')}장</small>` +
-    `</button>` : ''}</div>${hot ? `<p class="helper">🔥 HOT 표시 중 · ${new Date(product.highlightUntil).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}까지</p>` : ''}`;
+  let buttons = `<button class="btn" data-action="use-item" data-item="bump" data-product="${product.databaseId}">` +
+    `⬆️ 끌어올리기 <small>보유 ${count('bump')}장</small></button>`;
+  if (product.type === 'auction') {
+    const label = hot ? '강조 24시간 연장' : '경매 강조 표시';
+    buttons += `<button class="btn" data-action="use-item" data-item="highlight" data-product="${product.databaseId}">` +
+      `🔥 ${label} <small>보유 ${count('highlight')}장</small></button>`;
+  }
+  let hotNote = '';
+  if (hot) {
+    const until = new Date(product.highlightUntil).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    hotNote = `<p class="helper">🔥 HOT 표시 중 · ${until}까지</p>`;
+  }
+  return `<div class="promote-row">${buttons}</div>${hotNote}`;
 }
 
 async function useItem(itemId, productId) {
   if (!requireLogin('이용권을 쓰려면 먼저 로그인해 주세요.')) return;
   try {
-    const response = await fetch(`/api/items/${itemId}/use`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId }) });
+    const response = await fetch(`/api/items/${itemId}/use`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId })
+    });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
       toast(result.error || '이용권을 쓰지 못했어요.');

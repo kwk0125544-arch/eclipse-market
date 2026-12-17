@@ -1,7 +1,10 @@
 // 포인트 API: 두더지 이벤트, 포인트 조회, 이용권 사기/쓰기
 import express from 'express';
 import { randomUUID } from 'node:crypto';
-import { UNAVAILABLE, bodyOf, copyWithout, createUserClient, orNull, positiveId, readAccessToken, safe, sendFailure, signedInUser } from '../common.js';
+import {
+  UNAVAILABLE, bodyOf, copyWithout, createUserClient, orNull, positiveId, readAccessToken, safe,
+  sendFailure, signedInUser
+} from '../common.js';
 import { requestAuctionServer } from '../auction-client.js';
 
 const router = express.Router();

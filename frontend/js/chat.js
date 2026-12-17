@@ -184,6 +184,70 @@ async function sendMessage(room, content) {
   }
 }
 
+// 채팅 목록의 방 하나
+function chatListItem(chat, activeRoom) {
+  const item = getProduct(chat.productId);
+  const last = chat.messages[chat.messages.length - 1];
+  const active = activeRoom && activeRoom.id === chat.id ? 'active' : '';
+  const preview = (last && last.text) || chat.lastMessage || '대화를 시작해 보세요.';
+  let unread = '';
+  if (chat.unread) {
+    const count = chat.unread > 99 ? '99+' : chat.unread;
+    unread = `<span class="unread-count" data-unread="${chat.id}" aria-label="안 읽은 메시지 ${chat.unread}개">${count}</span>`;
+  }
+  return `<a class="chat-item ${active}" href="#/chat/${chat.id}">` +
+    `<img src="${escapeHtml((item && item.image) || chat.image)}" alt=""><div class="chat-preview">` +
+    `<b>${escapeHtml(chat.otherName)}</b><p>${escapeHtml(emoticonPreview(preview))}</p>` +
+    `</div>${unread}</a>`;
+}
+
+// 대화 메시지 하나 (안내 메시지 또는 말풍선)
+function chatMessageHtml(message) {
+  if (message.sender === 'system') {
+    return `<p class="system-message">${escapeHtml(message.text)}</p>`;
+  }
+  let time = timeLabel(message.time);
+  if (message.pending) {
+    time = '보내는 중';
+  } else if (message.failed) {
+    time = '전송 실패';
+  }
+  const own = message.sender === 'buyer' ? 'own' : '';
+  return `<div class="message ${own} ${message.pending ? 'pending' : ''} ${message.failed ? 'failed' : ''}">` +
+    `${messageBody(message.text)}<time>${time}</time></div>`;
+}
+
+// 채팅방 위의 상품 정보 (상품 목록에 없으면 채팅방에 저장된 정보로 만든다)
+function chatProduct(room) {
+  const product = getProduct(room.productId);
+  if (product) {
+    return product;
+  }
+  return {
+    id: room.productId, type: room.roomType === 'PRIVATE_TRADE' ? 'auction' : 'sale',
+    image: room.image, title: room.title, price: room.price, status: room.status
+  };
+}
+
+// 열린 채팅방 화면 (상품 정보, 거래 바, 메시지, 입력 칸)
+function chatRoomHtml(room) {
+  const product = chatProduct(room);
+  const statusNames = { sold: '판매완료', cancelled: '판매 중지', expired: '경매 종료' };
+  const status = statusNames[product.status] || '판매 중';
+  return `<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a>` +
+    `<span class="avatar">${escapeHtml(room.otherName.slice(0, 1))}</span><div><h2>${escapeHtml(room.otherName)}</h2>` +
+    `<small>${room.hasTrade ? '거래 전용 대화방' : '상품 문의'}</small></div></div>
+  <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt="">` +
+    `<div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${status} ›</span>` +
+    `</a><div class="trade-bar" id="trade-bar">${tradeBar(room)}</div>
+  <div class="messages" id="messages">${room.messages.map(chatMessageHtml).join('')}</div>
+  <form class="chat-compose" id="chat-form" data-id="${room.id}"><button class="emoticon-toggle" type="button" data-action="toggle-emoticons"` +
+    ` aria-label="이모티콘" aria-expanded="${ui.emoticonTrayOpen}" aria-controls="emoticon-tray">` +
+    `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>` +
+    `</svg></button><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off">` +
+    `<button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>${emoticonTray(ui.emoticonTrayOpen)}`;
+}
+
 function renderChat(id) {
   if (!account.user) {
     app.innerHTML = `<section class="page-title"><h1>채팅</h1></section><div class="empty">${icon('chat')}<h3>로그인이 필요해요</h3>` +
@@ -192,36 +256,24 @@ function renderChat(id) {
     return;
   }
   const chats = state.chats;
-  let room = chats.find(chat => chat.id === id);
-  const mobileList = !id;
-  const desktopRoom = room || (mobileList ? chats[0] : null);
-  const product = desktopRoom ? (getProduct(desktopRoom.productId) || {
-    id: desktopRoom.productId, type: desktopRoom.roomType === 'PRIVATE_TRADE' ? 'auction' : 'sale',
-    image: desktopRoom.image, title: desktopRoom.title, price: desktopRoom.price, status: desktopRoom.status
-  }) : null;
+  const room = chats.find(chat => chat.id === id);
+  // 주소에 방 번호가 없으면(목록 화면) 넓은 화면에서는 첫 번째 방을 옆에 보여 준다.
+  let shownRoom = room;
+  if (!shownRoom && !id) {
+    shownRoom = chats[0];
+  }
+  let list = emptyState('대화를 시작해 보세요', '마음에 드는 상품에서 채팅을 열어보세요.', '상품 보기');
+  if (chats.length) {
+    list = chats.map(chat => chatListItem(chat, shownRoom)).join('');
+  }
+  let content = emptyState('새로운 거래의 시작', '상품을 고르고 판매자와 이야기를 나눠보세요.');
+  if (shownRoom) {
+    content = chatRoomHtml(shownRoom);
+  }
   app.classList.add('chat-page');
   app.innerHTML = `<section class="chat-shell ${room ? 'has-room' : ''}"><aside class="chat-sidebar"><h1>채팅</h1>` +
-    `<p>취향이 이어지는 대화</p>${chats.length ? chats.map(chat => {
-    const item = getProduct(chat.productId);
-    const last = chat.messages[chat.messages.length - 1];
-    return `<a class="chat-item ${desktopRoom && desktopRoom.id === chat.id ? 'active' : ''}" href="#/chat/${chat.id}">` +
-      `<img src="${escapeHtml((item && item.image) || chat.image)}" alt=""><div class="chat-preview">` +
-      `<b>${escapeHtml(chat.otherName)}</b><p>${escapeHtml(emoticonPreview((last && last.text) || chat.lastMessage || '대화를 시작해 보세요.'))}</p>` +
-      `</div>${chat.unread ? `<span class="unread-count" data-unread="${chat.id}" aria-label="안 읽은 메시지 ${chat.unread}개">${chat.unread > 99 ? '99+' : chat.unread}</span>` : ''}</a>`;
-  }).join('') : emptyState('대화를 시작해 보세요', '마음에 드는 상품에서 채팅을 열어보세요.', '상품 보기')}</aside>
-  <div class="chat-content">${desktopRoom ? `<div class="chat-top"><a href="#/chat" class="back-chat" aria-label="채팅 목록">${icon('back')}</a>` +
-    `<span class="avatar">${escapeHtml(desktopRoom.otherName.slice(0, 1))}</span><div><h2>${escapeHtml(desktopRoom.otherName)}</h2>` +
-    `<small>${desktopRoom.hasTrade ? '거래 전용 대화방' : '상품 문의'}</small></div></div>
-  <a class="chat-product" href="#/product/${product.id}"><img src="${escapeHtml(product.image)}" alt="">` +
-    `<div><p>${escapeHtml(product.title)}</p><strong>${money(product.price)}원</strong></div><span>${{ sold: '판매완료', cancelled: '판매 중지', expired: '경매 종료' }[product.status] || '판매 중'} ›</span>` +
-    `</a><div class="trade-bar" id="trade-bar">${tradeBar(desktopRoom)}</div>
-  <div class="messages" id="messages">${desktopRoom.messages.map(message => message.sender === 'system' ? `<p class="system-message">${escapeHtml(message.text)}</p>` : `<div class="message ${message.sender === 'buyer' ? 'own' : ''} ${message.pending ? 'pending' : ''} ${message.failed ? 'failed' : ''}">${messageBody(message.text)}<time>${message.pending ? '보내는 중' : message.failed ? '전송 실패' : timeLabel(message.time)}</time>` +
-    `</div>`).join('')}</div>
-  <form class="chat-compose" id="chat-form" data-id="${desktopRoom.id}"><button class="emoticon-toggle" type="button" data-action="toggle-emoticons" aria-label="이모티콘" aria-expanded="${ui.emoticonTrayOpen}" aria-controls="emoticon-tray">` +
-    `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>` +
-    `</svg></button><input aria-label="메시지" name="message" placeholder="메시지를 입력하세요" maxlength="2000" required autocomplete="off">` +
-    `<button class="btn primary" aria-label="메시지 보내기" type="submit">${icon('send')}</button></form>${emoticonTray(ui.emoticonTrayOpen)}` : emptyState('새로운 거래의 시작', '상품을 고르고 판매자와 이야기를 나눠보세요.')}</div>` +
-    `</section>`;
+    `<p>취향이 이어지는 대화</p>${list}</aside>
+  <div class="chat-content">${content}</div></section>`;
   const messages = document.querySelector('#messages');
   if (messages) messages.scrollTop = messages.scrollHeight;
 }
@@ -230,7 +282,10 @@ function renderChat(id) {
 function chatDraft() {
   const input = document.querySelector('#chat-form [name="message"]');
   if (!input) return null;
-  return { room: input.form.dataset.id, value: input.value, focused: document.activeElement === input, start: input.selectionStart, end: input.selectionEnd };
+  return {
+    room: input.form.dataset.id, value: input.value, focused: document.activeElement === input,
+    start: input.selectionStart, end: input.selectionEnd
+  };
 }
 
 function restoreChatDraft(draft) {

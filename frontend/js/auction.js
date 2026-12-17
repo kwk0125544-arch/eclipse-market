@@ -43,7 +43,8 @@ function bidsTable(product) {
 function bidPanel(product) {
   const history = bidHistory.get(product.databaseId);
   const people = history ? history.bidderCount : undefined;
-  return `<h2>입찰 내역 <span class="tag red">${product.count}</span>${people ? `<small class="bid-people">참여 ${people}명</small>` : ''}</h2>${bidsTable(product)}`;
+  const peopleText = people ? `<small class="bid-people">참여 ${people}명</small>` : '';
+  return `<h2>입찰 내역 <span class="tag red">${product.count}</span>${peopleText}</h2>${bidsTable(product)}`;
 }
 
 function showBidPanel(product) {

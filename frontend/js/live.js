@@ -87,7 +87,8 @@ function connectLiveBids() {
         account.alerts.items = account.alerts.items.slice(0, 30);
         account.alerts.unread += 1;
         showAlertBadge();
-        if (['SOLD_TO_YOU', 'TRADE_DONE', 'REVIEW', 'EXPIRED', 'SALE_PAID', 'SHIPPING', 'SHIPPING_EDITED'].includes(event.notification.kind)) toast(event.notification.message);
+        const toastKinds = ['SOLD_TO_YOU', 'TRADE_DONE', 'REVIEW', 'EXPIRED', 'SALE_PAID', 'SHIPPING', 'SHIPPING_EDITED'];
+        if (toastKinds.includes(event.notification.kind)) toast(event.notification.message);
         if (route()[0] === 'notifications') render();
       }
       if (event.type === 'TRADE_UPDATED') {

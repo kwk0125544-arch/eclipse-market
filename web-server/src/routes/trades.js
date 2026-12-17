@@ -1,7 +1,9 @@
 // 거래 API: 거래 정보, 판매 확정, 거래 완료, 배송지, 후기, 결제(모의)
 import express from 'express';
 import { randomUUID } from 'node:crypto';
-import { bodyOf, positiveId, safe, sendFailure, signedInUser, textField, tradeCommand, tradeMessages } from '../common.js';
+import {
+  bodyOf, positiveId, safe, sendFailure, signedInUser, textField, tradeCommand, tradeMessages
+} from '../common.js';
 import { requestAuctionServer } from '../auction-client.js';
 
 const router = express.Router();

@@ -1,6 +1,9 @@
 // 계정 API: 회원가입, 로그인, 로그아웃, 내 정보, 알림
 import express from 'express';
-import { NOT_CONFIGURED, account, authCookie, cookieOptions, createPublicClient, readAccessToken, safe, setAuthCookie, signedInUser, supabase, textField, tradeCommand, verifiedUsers } from '../common.js';
+import {
+  NOT_CONFIGURED, account, authCookie, cookieOptions, createPublicClient, readAccessToken, safe,
+  setAuthCookie, signedInUser, supabase, textField, tradeCommand, verifiedUsers
+} from '../common.js';
 
 const router = express.Router();
 

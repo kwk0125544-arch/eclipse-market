@@ -2,7 +2,11 @@
 import express from 'express';
 import multer from 'multer';
 import { randomUUID } from 'node:crypto';
-import { MAX_PRICE, NOT_CONFIGURED, UNAVAILABLE, authCookie, bodyOf, cookieOptions, createPublicClient, createUserClient, optionalUser, positiveId, productImagesBucket, readAccessToken, safe, sendFailure, signedInUser, supabase, textField, uniqueList, withImageUrl } from '../common.js';
+import {
+  MAX_PRICE, NOT_CONFIGURED, UNAVAILABLE, authCookie, bodyOf, cookieOptions, createPublicClient,
+  createUserClient, optionalUser, positiveId, productImagesBucket, readAccessToken, safe,
+  sendFailure, signedInUser, supabase, textField, uniqueList, withImageUrl
+} from '../common.js';
 import { requestAuctionServer } from '../auction-client.js';
 
 const router = express.Router();

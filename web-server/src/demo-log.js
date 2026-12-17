@@ -26,7 +26,9 @@ export function summary(message) {
     if (typeof value === 'object') continue;
     parts.push(key + '=' + short(value));
   }
-  if (message.address || message.recipient || message.phone) parts.push('배송지=(가림)'); // | message.recipient || message.phone) parts.push('배송지=(가림)');|개인 정보는 가림
+  if (message.address || message.recipient || message.phone) {
+    parts.push('배송지=(가림)'); // 개인 정보는 로그에 보이지 않게 가린다.
+  }
   return parts.join(' ');
 }
 
