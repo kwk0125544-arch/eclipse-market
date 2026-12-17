@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -11,9 +12,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+// 결제 처리 (실제 돈은 오가지 않는 모의 결제)
+// - purchase: 일반 상품 바로 구매, 경매 즉시구매
+// - payWon: 낙찰받은 경매 결제
 final class JdbcPayments {
+    private static final String REJECTED = "PURCHASE_REJECTED";
     private static final Map<String, String> METHODS =
-            Map.of("CARD", "카드", "TRANSFER", "계좌이체", "EASY_PAY", "간편결제");
+            Map.of("CARD", "카드", "TRANSFER", "계좌이체", "EASY_PAY", "간편결제"); // 화면에서 고를 수 있는 결제 수단
 
     private final EventSender events;
 
@@ -21,36 +26,31 @@ final class JdbcPayments {
         this.events = events;
     }
 
-    private static Map<String, Object> reply(String type, String requestId) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", type);
-        result.put("requestId", requestId);
-        return result;
-    }
-
-    private static Map<String, Object> reject(String requestId, String message) {
-        Map<String, Object> result = reply("PURCHASE_REJECTED", requestId);
-        result.put("message", message);
-        return result;
-    }
-
     private static Map<String, Object> accepted(String requestId, long productId, long amount, long roomId) {
-        Map<String, Object> result = reply("PURCHASE_ACCEPTED", requestId);
+        Map<String, Object> result = Reply.ok("PURCHASE_ACCEPTED", requestId);
         result.put("productId", productId);
         result.put("amount", amount);
         result.put("roomId", roomId);
         return result;
     }
 
+    // orderId는 화면이 결제 버튼을 누를 때 만든 번호다.
+    // 같은 번호로 다시 오면 이미 처리된 결과를 돌려주므로, 버튼을 두 번 눌러도 두 번 결제되지 않는다.
     Map<String, Object> purchase(long productId, String buyerText, long expected, String method,
                                  String orderText, String requestId) {
         UUID buyer, order;
         try {
             buyer = UUID.fromString(buyerText);
             order = UUID.fromString(orderText);
-        } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid order"); }
-        if (!METHODS.containsKey(method)) return reject(requestId, "Invalid method");
-        if (productId <= 0) return reject(requestId, "Product not found");
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid order");
+        }
+        if (!METHODS.containsKey(method)) {
+            return Reply.fail(REJECTED, requestId, "Invalid method");
+        }
+        if (productId <= 0) {
+            return Reply.fail(REJECTED, requestId, "Product not found");
+        }
 
         Connection connection = null;
         try {
@@ -62,12 +62,16 @@ final class JdbcPayments {
                         "select sale_type from public.products where id = ?")) {
                     query.setLong(1, productId);
                     try (ResultSet row = query.executeQuery()) {
-                        if (!row.next()) { connection.rollback(); return reject(requestId, "Product not found"); }
+                        if (!row.next()) {
+                            connection.rollback();
+                            return Reply.fail(REJECTED, requestId, "Product not found");
+                        }
                         saleType = row.getString(1);
                     }
                 }
                 boolean auction = "AUCTION".equals(saleType);
                 if (!auction) {
+                    // 일반 상품은 두 사람이 동시에 사도 한 명만 성공하게 상품 번호로 잠근다.
                     try (PreparedStatement lock = connection.prepareStatement("select pg_advisory_xact_lock(?)")) {
                         lock.setLong(1, productId);
                         lock.execute();
@@ -82,10 +86,15 @@ final class JdbcPayments {
                           + "join public.products p on p.id = a.product_id where a.product_id = ? for update of a"
                         : "select seller_id, status = 'OPEN', price from public.products where id = ? for update";
                 try (PreparedStatement lock = connection.prepareStatement(sql)) {
-                    if (auction) lock.setTimestamp(1, java.sql.Timestamp.from(Instant.now()));
+                    if (auction) {
+                        lock.setTimestamp(1, Timestamp.from(Instant.now()));
+                    }
                     lock.setLong(auction ? 2 : 1, productId);
                     try (ResultSet row = lock.executeQuery()) {
-                        if (!row.next()) { connection.rollback(); return reject(requestId, "Product not found"); }
+                        if (!row.next()) {
+                            connection.rollback();
+                            return Reply.fail(REJECTED, requestId, "Product not found");
+                        }
                         seller = row.getObject(1, UUID.class);
                         open = row.getBoolean(2);
                         long value = row.getLong(3);
@@ -94,12 +103,18 @@ final class JdbcPayments {
                 }
 
                 Map<String, Object> earlier = alreadyPaid(connection, order, productId, buyer, requestId);
-                if (earlier != null) { connection.rollback(); return earlier; }
+                if (earlier != null) {
+                    connection.rollback();
+                    return earlier;
+                }
                 String problem = buyer.equals(seller) ? "Seller cannot buy"
                         : !open ? "Product closed"
                         : price == null ? "Buy-now unavailable"
                         : price != expected ? "Price changed" : null;
-                if (problem != null) { connection.rollback(); return reject(requestId, problem); }
+                if (problem != null) {
+                    connection.rollback();
+                    return Reply.fail(REJECTED, requestId, problem);
+                }
 
                 List<Map<String, Object>> after = new ArrayList<>();
                 long roomId;
@@ -125,23 +140,28 @@ final class JdbcPayments {
             } catch (SQLException failure) {
                 connection.rollback();
                 System.err.println("Purchase not saved: " + failure.getMessage());
-                return reject(requestId, "Purchase could not be saved");
+                return Reply.fail(REJECTED, requestId, "Purchase could not be saved");
             }
         } catch (SQLException unavailable) {
-            return reject(requestId, "Database unavailable");
+            return Reply.fail(REJECTED, requestId, "Database unavailable");
         } finally {
             Db.release(connection);
         }
     }
 
+    // 낙찰자 결제: 거래 행을 잠그고 낙찰자 본인인지, 아직 결제 전인지 확인
     Map<String, Object> payWon(long productId, String buyerText, long expected, String method,
                                String orderText, String requestId) {
         UUID buyer, order;
         try {
             buyer = UUID.fromString(buyerText);
             order = UUID.fromString(orderText);
-        } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid order"); }
-        if (!METHODS.containsKey(method)) return reject(requestId, "Invalid method");
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid order");
+        }
+        if (!METHODS.containsKey(method)) {
+            return Reply.fail(REJECTED, requestId, "Invalid method");
+        }
 
         Connection connection = null;
         try {
@@ -158,8 +178,14 @@ final class JdbcPayments {
                         + "where t.product_id = ? for update of t")) {
                     lock.setLong(1, productId);
                     try (ResultSet row = lock.executeQuery()) {
-                        if (!row.next()) { connection.rollback(); return reject(requestId, "No trade"); }
-                        if (!buyer.equals(row.getObject(2, UUID.class))) { connection.rollback(); return reject(requestId, "Not the buyer"); }
+                        if (!row.next()) {
+                            connection.rollback();
+                            return Reply.fail(REJECTED, requestId, "No trade");
+                        }
+                        if (!buyer.equals(row.getObject(2, UUID.class))) {
+                            connection.rollback();
+                            return Reply.fail(REJECTED, requestId, "Not the buyer");
+                        }
                         transactionId = row.getLong(1);
                         seller = row.getObject(3, UUID.class);
                         price = row.getLong(4);
@@ -168,25 +194,34 @@ final class JdbcPayments {
                     }
                 }
                 Map<String, Object> earlier = alreadyPaid(connection, order, productId, buyer, requestId);
-                if (earlier != null) { connection.rollback(); return earlier; }
+                if (earlier != null) {
+                    connection.rollback();
+                    return earlier;
+                }
                 boolean hasPayment;
                 long roomId;
                 try (PreparedStatement query = connection.prepareStatement(
                         "select exists(select 1 from public.payments where transaction_id = ?), "
                         + "(select id from public.chat_rooms where transaction_id = ? order by id limit 1)")) {
-                    query.setLong(1, transactionId); query.setLong(2, transactionId);
+                    query.setLong(1, transactionId);
+                    query.setLong(2, transactionId);
                     try (ResultSet row = query.executeQuery()) {
                         row.next();
                         hasPayment = row.getBoolean(1);
                         roomId = row.getLong(2);
-                        if (row.wasNull()) throw new SQLException("Trade room missing");
+                        if (row.wasNull()) {
+                            throw new SQLException("Trade room missing");
+                        }
                     }
                 }
                 String problem = !auction ? "Not an auction"
                         : hasPayment ? "Already paid"
                         : !"MATCHED".equals(status) && !"IN_PROGRESS".equals(status) ? "Trade closed"
                         : price != expected ? "Price changed" : null;
-                if (problem != null) { connection.rollback(); return reject(requestId, problem); }
+                if (problem != null) {
+                    connection.rollback();
+                    return Reply.fail(REJECTED, requestId, problem);
+                }
 
                 List<Map<String, Object>> after = savePayment(connection, order, productId, seller, buyer, price,
                         method, roomId, "낙찰 상품의 결제가 완료됐어요");
@@ -195,15 +230,16 @@ final class JdbcPayments {
             } catch (SQLException failure) {
                 connection.rollback();
                 System.err.println("Winner payment not saved: " + failure.getMessage());
-                return reject(requestId, "Purchase could not be saved");
+                return Reply.fail(REJECTED, requestId, "Purchase could not be saved");
             }
         } catch (SQLException unavailable) {
-            return reject(requestId, "Database unavailable");
+            return Reply.fail(REJECTED, requestId, "Database unavailable");
         } finally {
             Db.release(connection);
         }
     }
 
+    // 결제 기록을 남기고 채팅방에 결제 완료 안내를 보낸다.
     private static List<Map<String, Object>> savePayment(Connection connection, UUID order, long productId, UUID seller,
                                                          UUID buyer, long price, String method, long roomId, String notice)
             throws SQLException {
@@ -211,8 +247,12 @@ final class JdbcPayments {
                 "insert into public.payments(order_id, product_id, transaction_id, buyer_id, amount, method) "
                 + "select ?, t.product_id, t.id, t.buyer_id, t.final_price, ? from public.transactions t "
                 + "where t.product_id = ?")) {
-            pay.setObject(1, order); pay.setString(2, method); pay.setLong(3, productId);
-            if (pay.executeUpdate() != 1) throw new SQLException("Trade missing");
+            pay.setObject(1, order);
+            pay.setString(2, method);
+            pay.setLong(3, productId);
+            if (pay.executeUpdate() != 1) {
+                throw new SQLException("Trade missing");
+            }
         }
         List<String> members = List.of(seller.toString(), buyer.toString());
         String first = "💳 " + JdbcNotifications.won(price) + " " + notice + "! (" + METHODS.get(method) + ")\n";
@@ -225,6 +265,7 @@ final class JdbcPayments {
         return after;
     }
 
+    // commit이 끝난 뒤에 이벤트와 알림을 보낸다.
     private Map<String, Object> paid(List<Map<String, Object>> after, String requestId, long productId, UUID seller,
                                      UUID buyer, long price, long roomId, String sellerNotice) {
         System.out.printf("Product %d paid for %d, room %d%n", productId, price, roomId);
@@ -239,6 +280,7 @@ final class JdbcPayments {
         return accepted(requestId, productId, price, roomId);
     }
 
+    // 같은 주문 번호로 이미 결제했는지 확인 (없으면 null)
     private static Map<String, Object> alreadyPaid(Connection connection, UUID order, long productId, UUID buyer,
                                                    String requestId) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement(
@@ -247,21 +289,31 @@ final class JdbcPayments {
                 + "from public.payments p where p.order_id = ?")) {
             query.setObject(1, order);
             try (ResultSet row = query.executeQuery()) {
-                if (!row.next()) return null;
-                if (row.getLong(1) != productId || !buyer.equals(row.getObject(2, UUID.class)))
-                    return reject(requestId, "Invalid order");
+                if (!row.next()) {
+                    return null;
+                }
+                if (row.getLong(1) != productId || !buyer.equals(row.getObject(2, UUID.class))) {
+                    return Reply.fail(REJECTED, requestId, "Invalid order");
+                }
                 return accepted(requestId, productId, row.getLong(3), row.getLong(4));
             }
         }
     }
 
+    // 일반 상품 판매: 거래 기록과 채팅방을 만든다.
     private static long sellFixedPrice(Connection connection, long productId, UUID seller, UUID buyer, long price)
             throws SQLException {
         long transactionId;
         try (PreparedStatement trade = connection.prepareStatement(
                 "insert into public.transactions(product_id, seller_id, buyer_id, final_price) values (?, ?, ?, ?) returning id")) {
-            trade.setLong(1, productId); trade.setObject(2, seller); trade.setObject(3, buyer); trade.setLong(4, price);
-            try (ResultSet row = trade.executeQuery()) { row.next(); transactionId = row.getLong(1); }
+            trade.setLong(1, productId);
+            trade.setObject(2, seller);
+            trade.setObject(3, buyer);
+            trade.setLong(4, price);
+            try (ResultSet row = trade.executeQuery()) {
+                row.next();
+                transactionId = row.getLong(1);
+            }
         }
         try (PreparedStatement sold = connection.prepareStatement(
                 "update public.products set status = 'SOLD', updated_at = now() where id = ?")) {
@@ -271,7 +323,8 @@ final class JdbcPayments {
         long roomId = JdbcChat.inquiryRoom(connection, productId, seller, buyer);
         try (PreparedStatement link = connection.prepareStatement(
                 "update public.chat_rooms set transaction_id = ? where id = ?")) {
-            link.setLong(1, transactionId); link.setLong(2, roomId);
+            link.setLong(1, transactionId);
+            link.setLong(2, roomId);
             link.executeUpdate();
         }
         return roomId;

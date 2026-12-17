@@ -1,3 +1,5 @@
+// 채팅 이모티콘 그림
+// 채팅에는 그림 대신 [EMOTICON:이름] 같은 짧은 글자로 저장하고, 화면에서 이 파일의 그림으로 바꿔 보여 준다.
 const EMOTICON_COLORS = { red: '#ec4146', ink: '#202126', white: '#fff', soft: '#fff1f1' };
 
 function emoticonLine(path, color = EMOTICON_COLORS.white, width = 3.2) {
@@ -39,6 +41,7 @@ const emoticonProps = (() => {
   };
 })();
 
+// 이모티콘 목록 (거래, 경매, 두더지 묶음)
 const EMOTICONS = [
   { id: 'nego', group: '거래', label: '네고 되나요?', eyes: 'look', mouth: 'small' },
   { id: 'reserve', group: '거래', label: '예약할게요', eyes: 'dot', mouth: 'smile' },
@@ -91,6 +94,7 @@ function emoticonArt(emoticon) {
 }
 
 const isEmoticonCode = text => /^\[EMOTICON:[\w-]{1,40}\]$/.test(text);
+// 채팅방 목록의 마지막 메시지 미리보기에서는 그림 대신 글자로
 function emoticonPreview(text) {
   const emoticon = findEmoticon(text);
   if (emoticon) return `(이모티콘) ${emoticon.label}`;
@@ -98,6 +102,7 @@ function emoticonPreview(text) {
   return text;
 }
 
+// 이모티콘 고르는 창. 두더지 묶음은 두더지 게임을 깨야 열린다.
 function emoticonTray(open) {
   const unlocked = typeof moleEmoticonsUnlocked === 'function' && moleEmoticonsUnlocked();
   const groups = ['거래', '경매', '두더지'].map(group => {

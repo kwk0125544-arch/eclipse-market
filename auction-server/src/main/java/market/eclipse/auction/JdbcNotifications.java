@@ -13,8 +13,11 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 
+// 알림(종 모양) 저장과 조회
+// 알림 저장은 큐에 넣어 두고 전용 스레드가 하나씩 처리한다.
+// 그래서 입찰, 결제 같은 요청은 알림 저장을 기다리지 않고 바로 답할 수 있다.
 final class JdbcNotifications {
-    private static LinkedBlockingQueue<NotificationJob> jobs = new LinkedBlockingQueue<>();
+    private static LinkedBlockingQueue<NotificationJob> jobs = new LinkedBlockingQueue<>(); // 저장할 알림이 쌓이는 큐
     private static NotificationThread writer = startWriter();
     private static EventSender events = new NoEvents();
 
@@ -32,11 +35,13 @@ final class JdbcNotifications {
         return thread;
     }
 
+    // init 전에는 이벤트를 보내지 않는다.
     private static class NoEvents implements EventSender {
         public void send(Map<String, Object> event) {
         }
     }
 
+    // 큐에 넣는 알림 한 건
     private static class NotificationJob {
         String userId;
         String kind;
@@ -56,7 +61,7 @@ final class JdbcNotifications {
             while (true) {
                 NotificationJob job;
                 try {
-                    job = jobs.take();
+                    job = jobs.take(); // 큐에 알림이 들어올 때까지 기다림
                 } catch (InterruptedException stop) {
                     return;
                 }
@@ -68,11 +73,13 @@ final class JdbcNotifications {
                         save(job.userId, job.kind, job.template.replace("{title}", "\"" + title + "\""), job.link);
                     }
                 } catch (RuntimeException failure) {
+                    System.err.println("Notification not saved: " + failure.getMessage());
                 }
             }
         }
     }
 
+    // 금액을 "15,000원" 모양으로
     static String won(long amount) {
         return NumberFormat.getNumberInstance(Locale.KOREA).format(amount) + "원";
     }
@@ -89,6 +96,7 @@ final class JdbcNotifications {
         jobs.add(job);
     }
 
+    // 상품 이름이 들어가는 알림. {title} 자리는 저장할 때 상품 이름으로 바꾼다.
     static void aboutProduct(Object user, String kind, long productId, String template, String link) {
         if (user == null) {
             return;
@@ -115,7 +123,8 @@ final class JdbcNotifications {
                     }
                 }
             }
-        } catch (SQLException ignored) {
+        } catch (SQLException failure) {
+            System.err.println("Product title not found: " + failure.getMessage());
         } finally {
             Db.release(connection);
         }
@@ -126,10 +135,12 @@ final class JdbcNotifications {
         Connection connection = null;
         try {
             connection = Db.connect();
-            try (PreparedStatement insert = connection.prepareStatement( "insert into public.notifications(user_id, kind, message, link) values (?, ?, ?, ?) " + "returning id, created_at")) {
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "insert into public.notifications(user_id, kind, message, link) values (?, ?, ?, ?) "
+                    + "returning id, created_at")) {
                 insert.setObject(1, UUID.fromString(userId));
                 insert.setString(2, kind);
-                insert.setString(3, message.length() > 300 ? message.substring(0, 300) : message);
+                insert.setString(3, message.length() > 300 ? message.substring(0, 300) : message); // 너무 긴 알림은 300자로 자름
                 insert.setString(4, link);
                 try (ResultSet row = insert.executeQuery()) {
                     row.next();
@@ -143,7 +154,7 @@ final class JdbcNotifications {
                     Map<String, Object> event = new HashMap<>();
                     event.put("type", "NOTIFICATION");
                     event.put("notification", notification);
-                    event.put("memberIds", List.of(userId));
+                    event.put("memberIds", List.of(userId)); // 알림 받을 사람 화면에만 바로 표시
                     events.send(event);
                 }
             }
@@ -154,17 +165,13 @@ final class JdbcNotifications {
         }
     }
 
-    private static Map<String, Object> reply(String type, String requestId) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", type);
-        result.put("requestId", requestId);
-        return result;
-    }
-
+    // 최근 알림 목록과 안 읽은 수
     static Map<String, Object> list(String userText, String requestId) {
         UUID user;
-        try { user = UUID.fromString(userText); } catch (IllegalArgumentException | NullPointerException invalid) {
-            Map<String, Object> rejected = reply("NOTIFICATIONS_REJECTED", requestId);
+        try {
+            user = UUID.fromString(userText);
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            Map<String, Object> rejected = Reply.ok("NOTIFICATIONS_REJECTED", requestId);
             rejected.put("message", "Invalid user");
             return rejected;
         }
@@ -193,14 +200,17 @@ final class JdbcNotifications {
             try (PreparedStatement count = connection.prepareStatement(
                     "select count(*) from public.notifications where user_id = ? and read_at is null")) {
                 count.setObject(1, user);
-                try (ResultSet row = count.executeQuery()) { row.next(); unread = row.getLong(1); }
+                try (ResultSet row = count.executeQuery()) {
+                    row.next();
+                    unread = row.getLong(1);
+                }
             }
-            Map<String, Object> result = reply("NOTIFICATIONS", requestId);
+            Map<String, Object> result = Reply.ok("NOTIFICATIONS", requestId);
             result.put("items", items);
             result.put("unread", unread);
             return result;
         } catch (SQLException unavailable) {
-            Map<String, Object> rejected = reply("NOTIFICATIONS_REJECTED", requestId);
+            Map<String, Object> rejected = Reply.ok("NOTIFICATIONS_REJECTED", requestId);
             rejected.put("message", "Database unavailable");
             return rejected;
         } finally {
@@ -208,17 +218,19 @@ final class JdbcNotifications {
         }
     }
 
+    // 알림 모두 읽음 처리
     static Map<String, Object> readAll(String userText, String requestId) {
         Connection connection = null;
         try {
             connection = Db.connect();
-            try (PreparedStatement update = connection.prepareStatement( "update public.notifications set read_at = now() where user_id = ? and read_at is null")) {
+            try (PreparedStatement update = connection.prepareStatement(
+                    "update public.notifications set read_at = now() where user_id = ? and read_at is null")) {
                 update.setObject(1, UUID.fromString(userText));
                 update.executeUpdate();
-                return reply("NOTIFICATIONS_READ", requestId);
+                return Reply.ok("NOTIFICATIONS_READ", requestId);
             }
         } catch (SQLException | IllegalArgumentException | NullPointerException failure) {
-            Map<String, Object> rejected = reply("NOTIFICATIONS_REJECTED", requestId);
+            Map<String, Object> rejected = Reply.ok("NOTIFICATIONS_REJECTED", requestId);
             rejected.put("message", "Could not save");
             return rejected;
         } finally {

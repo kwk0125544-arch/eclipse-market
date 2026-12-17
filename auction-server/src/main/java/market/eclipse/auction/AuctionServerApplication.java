@@ -1,5 +1,6 @@
 package market.eclipse.auction;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
@@ -11,25 +12,28 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Vector;
 
+// 경매 서버의 시작점
+// 웹 서버(Node)가 TCP로 접속하면 접속마다 스레드를 하나 만들어 요청을 처리한다.
+// 메시지는 JSON 한 줄이 요청 하나이고, 답도 JSON 한 줄로 보낸다.
 public final class AuctionServerApplication {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Hashtable<Long, Auction> AUCTIONS = new Hashtable<>();
+    // SUBSCRIBE를 보낸 연결 목록 (새 입찰, 채팅 같은 이벤트를 받을 곳)
+    // 여러 스레드가 함께 쓰므로 동기화되는 Vector를 쓴다.
     private static final Vector<Link> SUBSCRIBERS = new Vector<>();
 
+    // 기능별로 DB 작업을 맡는 객체들. 이벤트가 생기면 EVENTS로 알린다.
     private static final EventSender EVENTS = new ServerEvents();
     private static final EventBus BUS = new EventBus(new LocalDelivery());
     private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding(EVENTS);
     private static final JdbcChat PERSISTENT_CHAT = new JdbcChat(EVENTS);
-    private static final JdbcTrades TRADES = new JdbcTrades();
+    private static final JdbcTrades TRADES = new JdbcTrades(EVENTS);
     private static final JdbcPayments PAYMENTS = new JdbcPayments(EVENTS);
     private static final JdbcFavorites FAVORITES = new JdbcFavorites(EVENTS);
     private static final JdbcViews VIEWS = new JdbcViews(EVENTS);
@@ -48,8 +52,9 @@ public final class AuctionServerApplication {
             port = Integer.parseInt(portText);
         }
 
+        // DB 설정이 있을 때만 알림 저장, 이벤트 채널, 타이머를 켠다.
         JdbcAuctionCloser closer = new JdbcAuctionCloser(EVENTS);
-        if (closer.configured()) {
+        if (Db.configured()) {
             JdbcNotifications.init(EVENTS);
             BUS.start();
             TimerThread timer = new TimerThread(closer);
@@ -59,14 +64,14 @@ public final class AuctionServerApplication {
             System.err.println("DATABASE_* not set: auctions will not close automatically");
         }
 
-        ServerSocket listener = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
+        ServerSocket listener = new ServerSocket(port, 50, InetAddress.getLoopbackAddress()); // 서버 소켓 생성 (같은 컴퓨터에서만 접속 가능)
         System.out.printf("Eclipse Market auction server listening on %d%n", port);
         try {
             while (true) {
-                Socket socket = listener.accept();
+                Socket socket = listener.accept(); // 클라이언트 접속 대기
                 clientCount++;
                 ClientThread client = new ClientThread(socket, "client-" + clientCount);
-                client.start();
+                client.start(); // 접속마다 스레드 하나
             }
         } finally {
             listener.close();
@@ -85,18 +90,21 @@ public final class AuctionServerApplication {
         }
     }
 
+    // 이벤트를 DB 채널(EventBus)로 보낸다.
+    // 서버가 여러 대여도 모든 서버의 구독자에게 전달된다.
     private static void publish(Map<String, Object> event) {
         DemoLog.event(event);
         BUS.publish(event);
     }
 
+    // 이 서버에 연결된 구독자 모두에게 이벤트 보내기 (브로드캐스트)
     private static void deliverLocally(Map<String, Object> event) {
-        ArrayList<Link> links = new ArrayList<>(SUBSCRIBERS);
+        ArrayList<Link> links = new ArrayList<>(SUBSCRIBERS); // 보내는 동안 목록이 바뀌어도 되도록 복사본 사용
         for (int i = 0; i < links.size(); i++) {
             Link link = links.get(i);
             try {
                 link.send(event);
-            } catch (IOException broken) {
+            } catch (IOException broken) { // 끊긴 연결은 목록에서 제거
                 SUBSCRIBERS.remove(link);
             }
         }
@@ -110,6 +118,10 @@ public final class AuctionServerApplication {
         }
     }
 
+    // 1초마다 깨어나 시간이 걸린 일을 처리하는 스레드
+    // - 매초: 끝난 경매 마감
+    // - 5초마다: 곧 끝나는 경매를 찜한 사람에게 알림
+    // - 60초마다: 결제 후 오래된 거래 자동 완료
     private static class TimerThread extends Thread {
         private JdbcAuctionCloser closer;
 
@@ -134,7 +146,7 @@ public final class AuctionServerApplication {
                         FAVORITES.announceEndingSoon();
                     }
                     if (seconds >= 10 && (seconds - 10) % 60 == 0) {
-                        REVIEWS.completeOverdue();
+                        TRADES.completeOverdue();
                     }
                 } catch (RuntimeException failure) {
                     System.err.println("Timer task failed: " + failure.getMessage());
@@ -143,6 +155,8 @@ public final class AuctionServerApplication {
         }
     }
 
+    // 연결 하나에 쓰는 통로
+    // 응답과 이벤트가 동시에 쓰여도 줄이 섞이지 않도록 synchronized로 한 번에 하나씩 보낸다.
     private static class Link {
         private BufferedWriter output;
 
@@ -153,10 +167,11 @@ public final class AuctionServerApplication {
         synchronized void send(Object message) throws IOException {
             output.write(JSON.writeValueAsString(message));
             output.newLine();
-            output.flush();
+            output.flush(); // 버퍼 비우기
         }
     }
 
+    // 클라이언트 연결 하나를 맡는 스레드
     private static class ClientThread extends Thread {
         private Socket socket;
 
@@ -175,7 +190,7 @@ public final class AuctionServerApplication {
                 output = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
                 link = new Link(output);
                 String line;
-                while ((line = input.readLine()) != null) {
+                while ((line = input.readLine()) != null) { // 한 줄 = 요청 하나
                     Object answer;
                     long started = System.currentTimeMillis();
                     try {
@@ -184,20 +199,24 @@ public final class AuctionServerApplication {
                         String type = command.path("type").asText();
                         String requestId = command.path("requestId").asText("");
                         if (type.equals("SUBSCRIBE")) {
-                            addSubscriber(link);
-                            answer = Map.of("type", "SUBSCRIBED", "requestId", requestId);
+                            addSubscriber(link); // 이 연결로 이벤트도 받게 등록
+                            answer = Reply.ok("SUBSCRIBED", requestId);
                         } else {
                             answer = handle(type, command, requestId);
                         }
-                    } catch (Exception invalid) {
-                        answer = error("ERROR", "", "Invalid request");
+                    } catch (JsonProcessingException badJson) {
+                        answer = Reply.fail("ERROR", "", "Invalid request"); // JSON 형식이 아닌 줄
+                    } catch (RuntimeException failure) {
+                        // 처리 중 생긴 예상 못 한 오류: 로그를 남기고 연결은 유지한다.
+                        System.err.println(getName() + " request failed: " + failure);
+                        answer = Reply.fail("ERROR", "", "Server error");
                     }
                     DemoLog.reply(answer, System.currentTimeMillis() - started);
                     link.send(answer);
                 }
             } catch (IOException disconnected) {
                 System.err.println("Client disconnected: " + disconnected.getMessage());
-            } finally {
+            } finally { // 접속이 끝나면 목록에서 빼고 리소스 정리
                 if (link != null) {
                     SUBSCRIBERS.remove(link);
                 }
@@ -206,6 +225,7 @@ public final class AuctionServerApplication {
         }
     }
 
+    // 닫다가 생기는 오류는 이미 끊긴 연결이라 무시해도 된다.
     private static void closeQuietly(BufferedReader input, BufferedWriter output, Socket socket) {
         try {
             if (output != null) {
@@ -225,16 +245,11 @@ public final class AuctionServerApplication {
         }
     }
 
+    // 요청 종류(type)에 따라 맞는 기능 객체로 넘긴다.
     private static Object handle(String type, JsonNode command, String requestId) {
         switch (type) {
             case "PING":
                 return Map.of("type", "PONG", "requestId", requestId, "service", "auction-server");
-            case "AUCTION_REGISTER":
-                return register(command, requestId);
-            case "AUCTION_GET":
-                return state(command, requestId);
-            case "BID_PLACE":
-                return bid(command, requestId);
             case "BID_PLACE_DB":
                 return PERSISTENT_BIDDING.place(command.path("auctionId").asLong(),
                         command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
@@ -272,11 +287,11 @@ public final class AuctionServerApplication {
             case "NOTIFICATIONS_READ":
                 return JdbcNotifications.readAll(command.path("userId").asText(""), requestId);
             case "TRADE_INFO":
-                return REVIEWS.info(command.path("userId").asText(""), command.path("roomId").asLong(), requestId);
+                return TRADES.info(command.path("userId").asText(""), command.path("roomId").asLong(), requestId);
             case "TRADE_SELL":
-                return REVIEWS.sellTo(command.path("userId").asText(""), command.path("roomId").asLong(), requestId);
+                return TRADES.sellTo(command.path("userId").asText(""), command.path("roomId").asLong(), requestId);
             case "TRADE_COMPLETE":
-                return REVIEWS.complete(command.path("userId").asText(""), command.path("productId").asLong(), requestId);
+                return TRADES.complete(command.path("userId").asText(""), command.path("productId").asLong(), requestId);
             case "REVIEW_WRITE":
                 return REVIEWS.review(command.path("userId").asText(""), command.path("productId").asLong(),
                         command.path("rating").asInt(), command.path("content").asText(""), requestId);
@@ -318,7 +333,7 @@ public final class AuctionServerApplication {
                 return VIEWS.view(command.path("productId").asLong(),
                         command.path("viewer").asText(""), command.path("userId").asText(""), requestId);
             default:
-                return error("ERROR", requestId, "Unsupported command");
+                return Reply.fail("ERROR", requestId, "Unsupported command");
         }
     }
 
@@ -354,25 +369,23 @@ public final class AuctionServerApplication {
         return REVIEWS.ratings(ids, requestId);
     }
 
+    // 두더지 이모티콘은 두더지 게임을 깬 사람만 보낼 수 있다.
     private static Object sendChat(JsonNode command, String requestId) {
         String userId = command.path("userId").asText("");
         String content = command.path("content").asText("");
         boolean moleEmoticon = content.matches("\\[EMOTICON:mole-[\\w-]+]");
         if (moleEmoticon && !POINTS.hasMoleEmoticons(userId)) {
-            return error("CHAT_REJECTED", requestId, "Mole emoticons locked");
+            return Reply.fail("CHAT_REJECTED", requestId, "Mole emoticons locked");
         }
         return PERSISTENT_CHAT.send(command.path("roomId").asLong(), userId, content, requestId);
     }
 
-    private static Map<String, Object> error(String type, String requestId, String message) {
-        return Map.of("type", type, "requestId", requestId, "message", message);
-    }
-
+    // 웹 서버가 보낸 "상품별 보고 있는 사람 수"를 검사한 뒤 모든 서버에 알린다.
     private static Object viewers(JsonNode command, String requestId) {
         String server = command.path("serverId").asText("");
         JsonNode counts = command.path("counts");
         if (!server.matches("[0-9a-f-]{36}") || !counts.isObject() || counts.size() > 200) {
-            return error("ERROR", requestId, "Invalid viewers");
+            return Reply.fail("ERROR", requestId, "Invalid viewers");
         }
         Map<String, Object> clean = new HashMap<>();
         Iterator<Map.Entry<String, JsonNode>> fields = counts.fields();
@@ -391,110 +404,6 @@ public final class AuctionServerApplication {
         event.put("serverId", server);
         event.put("counts", clean);
         publish(event);
-        return Map.of("type", "VIEWERS_SHARED", "requestId", requestId);
-    }
-
-    private static Object register(JsonNode command, String requestId) {
-        long id = command.path("auctionId").asLong();
-        long start = command.path("startPrice").asLong();
-        long increment = command.path("bidIncrement").asLong();
-        long buyNow = command.path("buyNowPrice").asLong();
-        long end = command.path("endsAtEpochMs").asLong();
-        String seller = command.path("sellerId").asText("");
-        if (id <= 0 || start < 1000 || increment <= 0 || buyNow <= start || end <= System.currentTimeMillis() || seller.isBlank()) {
-            return error("ERROR", requestId, "Invalid auction");
-        }
-        Auction auction = new Auction(id, seller, start, increment, buyNow, end);
-        if (AUCTIONS.putIfAbsent(id, auction) != null) {
-            return error("ERROR", requestId, "Auction already registered");
-        }
-        return auction.snapshot("AUCTION_REGISTERED", requestId);
-    }
-
-    private static Object state(JsonNode command, String requestId) {
-        Auction auction = AUCTIONS.get(command.path("auctionId").asLong());
-        if (auction == null) {
-            return error("ERROR", requestId, "Auction not found");
-        }
-        return auction.snapshot("AUCTION_STATE", requestId);
-    }
-
-    private static Object bid(JsonNode command, String requestId) {
-        Auction auction = AUCTIONS.get(command.path("auctionId").asLong());
-        if (auction == null) {
-            return error("BID_REJECTED", requestId, "Auction not found");
-        }
-        return auction.placeBid(command.path("bidderId").asText(""), command.path("amount").asLong(), requestId);
-    }
-
-    private static class Auction {
-        private long id;
-        private long increment;
-        private long buyNow;
-        private String seller;
-        private long current;
-        private long endsAt;
-        private long version;
-        private String leader = "";
-        private boolean closed;
-
-        Auction(long id, String seller, long start, long increment, long buyNow, long endsAt) {
-            this.id = id;
-            this.seller = seller;
-            this.current = start;
-            this.increment = increment;
-            this.buyNow = buyNow;
-            this.endsAt = endsAt;
-        }
-
-        synchronized Object placeBid(String bidder, long amount, String requestId) {
-            long now = System.currentTimeMillis();
-            if (now >= endsAt) {
-                closed = true;
-            }
-            long minimum = current;
-            if (version != 0) {
-                minimum = current + increment;
-            }
-            if (closed || bidder.isBlank() || bidder.equals(seller) || amount < minimum || amount >= buyNow) {
-                String message = "Invalid bid";
-                if (closed) {
-                    message = "Auction closed";
-                }
-                Map<String, Object> rejected = new HashMap<>(error("BID_REJECTED", requestId, message));
-                rejected.put("minimum", minimum);
-                return rejected;
-            }
-            current = amount;
-            leader = bidder;
-            version++;
-            boolean extended = endsAt - now <= 3000;
-            if (extended) {
-                endsAt = now + 10000;
-            }
-            Map<String, Object> accepted = snapshot("BID_ACCEPTED", requestId);
-            accepted.put("extended", extended);
-            return accepted;
-        }
-
-        synchronized Map<String, Object> snapshot(String type, String requestId) {
-            if (System.currentTimeMillis() >= endsAt) {
-                closed = true;
-            }
-            Map<String, Object> result = new HashMap<>();
-            result.put("type", type);
-            result.put("requestId", requestId);
-            result.put("auctionId", id);
-            result.put("currentPrice", current);
-            result.put("leaderId", leader);
-            result.put("endsAt", Instant.ofEpochMilli(endsAt).toString());
-            result.put("version", version);
-            if (closed) {
-                result.put("status", "EXPIRED");
-            } else {
-                result.put("status", "OPEN");
-            }
-            return result;
-        }
+        return Reply.ok("VIEWERS_SHARED", requestId);
     }
 }

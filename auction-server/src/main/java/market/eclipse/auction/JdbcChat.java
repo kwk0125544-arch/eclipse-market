@@ -1,52 +1,47 @@
 package market.eclipse.auction;
 
-import java.sql.*;
-import java.util.*;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
+// 1:1 채팅방과 메시지를 DB에 저장하는 곳
+// 방의 멤버인지 항상 먼저 확인해서, 남의 채팅은 읽거나 쓸 수 없다.
 final class JdbcChat {
+    private static final String REJECTED = "CHAT_REJECTED";
     private final EventSender events;
 
     JdbcChat(EventSender events) {
         this.events = events;
     }
 
-    private final String url = System.getenv("DATABASE_URL");
-    private final String user = System.getenv("DATABASE_USER");
-    private final String password = System.getenv("DATABASE_PASSWORD");
-
-    private Connection connect() throws SQLException {
-        if (url == null || url.isBlank() || user == null || user.isBlank() || password == null || password.isBlank())
-            throw new SQLException("Database not configured");
-        return Db.connect();
-    }
-
     private static UUID userId(String text) {
         return UUID.fromString(text);
     }
 
-    private static Map<String, Object> reply(String type, String requestId) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", type);
-        result.put("requestId", requestId);
-        return result;
-    }
-
-    private static Map<String, Object> error(String requestId, String message) {
-        Map<String, Object> result = reply("CHAT_REJECTED", requestId);
-        result.put("message", message);
-        return result;
-    }
-
+    // 상품 문의 채팅방 열기 (이미 있으면 그 방을 돌려준다)
     Map<String, Object> open(long productId, String buyerText, String requestId) {
-        if (productId <= 0) return error(requestId, "Invalid product");
+        if (productId <= 0) {
+            return Reply.fail(REJECTED, requestId, "Invalid product");
+        }
         UUID buyer;
-        try { buyer = userId(buyerText); }
-        catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
+        try {
+            buyer = userId(buyerText);
+        } catch (IllegalArgumentException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid user");
+        }
         Connection connection = null;
         try {
-            connection = connect();
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
+                // 같은 상품에 문의 버튼을 두 번 빨리 눌러도 방이 두 개 생기지 않게 상품 번호로 잠근다.
                 try (PreparedStatement lock = connection.prepareStatement("select pg_advisory_xact_lock(?)")) {
                     lock.setLong(1, productId);
                     lock.execute();
@@ -59,14 +54,14 @@ final class JdbcChat {
                         if (!row.next() || !"FIXED_PRICE".equals(row.getString("sale_type"))
                                 || !"OPEN".equals(row.getString("status"))) {
                             connection.rollback();
-                            return error(requestId, "채팅할 수 없는 상품입니다.");
+                            return Reply.fail(REJECTED, requestId, "Product not chattable");
                         }
                         seller = row.getObject("seller_id", UUID.class);
                     }
                 }
                 if (buyer.equals(seller)) {
                     connection.rollback();
-                    return error(requestId, "내 상품에는 채팅을 시작할 수 없습니다.");
+                    return Reply.fail(REJECTED, requestId, "Own product");
                 }
                 long roomId = inquiryRoom(connection, productId, seller, buyer);
                 connection.commit();
@@ -75,19 +70,22 @@ final class JdbcChat {
                 event.put("roomId", roomId);
                 event.put("memberIds", List.of(seller.toString()));
                 events.send(event);
-                Map<String, Object> result = reply("CHAT_ROOM_OPENED", requestId);
+                Map<String, Object> result = Reply.ok("CHAT_ROOM_OPENED", requestId);
                 result.put("roomId", roomId);
                 result.put("sellerId", seller.toString());
                 return result;
             } catch (SQLException failure) {
                 connection.rollback();
-                return error(requestId, "채팅방을 만들 수 없습니다.");
+                return Reply.fail(REJECTED, requestId, "Room not created");
             }
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+        } catch (SQLException failure) {
+            return Reply.fail(REJECTED, requestId, "Chat database unavailable");
+        } finally {
             Db.release(connection);
         }
     }
 
+    // 구매자와 판매자의 문의 방을 찾고, 없으면 만든다. (결제할 때도 쓴다)
     static long inquiryRoom(Connection connection, long productId, UUID seller, UUID buyer) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement(
                 "select r.id from public.chat_rooms r join public.chat_room_members m "
@@ -95,32 +93,48 @@ final class JdbcChat {
                 + "and r.room_type='PRODUCT_INQUIRY' limit 1")) {
             query.setObject(1, buyer);
             query.setLong(2, productId);
-            try (ResultSet row = query.executeQuery()) { if (row.next()) return row.getLong(1); }
+            try (ResultSet row = query.executeQuery()) {
+                if (row.next()) {
+                    return row.getLong(1);
+                }
+            }
         }
         long roomId;
         try (PreparedStatement insert = connection.prepareStatement(
                 "insert into public.chat_rooms(product_id,room_type) values(?,'PRODUCT_INQUIRY') returning id")) {
             insert.setLong(1, productId);
-            try (ResultSet row = insert.executeQuery()) { row.next(); roomId = row.getLong(1); }
+            try (ResultSet row = insert.executeQuery()) {
+                row.next();
+                roomId = row.getLong(1);
+            }
         }
         try (PreparedStatement members = connection.prepareStatement(
                 "insert into public.chat_room_members(room_id,user_id) values(?,?),(?,?)")) {
-            members.setLong(1, roomId); members.setObject(2, seller);
-            members.setLong(3, roomId); members.setObject(4, buyer);
+            members.setLong(1, roomId);
+            members.setObject(2, seller);
+            members.setLong(3, roomId);
+            members.setObject(4, buyer);
             members.executeUpdate();
         }
         return roomId;
     }
 
+    // 거래 알림 메시지 남기기 (예: "결제가 완료됐어요")
+    // 같은 알림이라도 구매자와 판매자에게 보이는 문장이 달라서 두 개를 저장해 둔다.
     static List<Map<String, Object>> systemNotice(Connection connection, long roomId, UUID seller, UUID buyer,
                                                   String buyerText, String sellerText) throws SQLException {
         Map<String, Object> forBuyer;
         try (PreparedStatement insert = connection.prepareStatement(
                 "insert into public.messages(room_id,sender_id,content,seller_content,kind) values(?,?,?,?,'SYSTEM') "
                 + "returning id,room_id,sender_id,content,kind,created_at")) {
-            insert.setLong(1, roomId); insert.setObject(2, buyer);
-            insert.setString(3, buyerText); insert.setString(4, sellerText);
-            try (ResultSet row = insert.executeQuery()) { row.next(); forBuyer = message(row); }
+            insert.setLong(1, roomId);
+            insert.setObject(2, buyer);
+            insert.setString(3, buyerText);
+            insert.setString(4, sellerText);
+            try (ResultSet row = insert.executeQuery()) {
+                row.next();
+                forBuyer = message(row);
+            }
         }
         Map<String, Object> forSeller = new HashMap<>(forBuyer);
         forSeller.put("content", sellerText);
@@ -135,10 +149,14 @@ final class JdbcChat {
         return event;
     }
 
+    // 내가 들어가 있는 채팅방 목록 (상대 닉네임, 마지막 메시지, 안 읽은 수 포함)
     Map<String, Object> list(String userText, String requestId) {
         UUID member;
-        try { member = userId(userText); }
-        catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
+        try {
+            member = userId(userText);
+        } catch (IllegalArgumentException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid user");
+        }
         String sql = "select r.id,r.product_id,r.room_type,p.title,p.price,p.image_path,p.status as product_status,"
                 + "r.transaction_id is not null as has_trade,"
                 + "other.user_id as other_id,coalesce(profile.nickname,'사용자') as other_name,"
@@ -156,9 +174,10 @@ final class JdbcChat {
                 + "where mine.user_id=? order by coalesce(last.created_at,r.created_at) desc";
         Connection connection = null;
         try {
-            connection = connect();
+            connection = Db.connect();
             try (PreparedStatement query = connection.prepareStatement(sql)) {
-                query.setObject(1, member); query.setObject(2, member);
+                query.setObject(1, member);
+                query.setObject(2, member);
                 List<Map<String, Object>> rooms = new ArrayList<>();
                 try (ResultSet row = query.executeQuery()) {
                     while (row.next()) {
@@ -181,24 +200,34 @@ final class JdbcChat {
                         rooms.add(room);
                     }
                 }
-                Map<String, Object> result = reply("CHAT_ROOMS", requestId);
+                Map<String, Object> result = Reply.ok("CHAT_ROOMS", requestId);
                 result.put("rooms", rooms);
                 return result;
             }
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+        } catch (SQLException failure) {
+            return Reply.fail(REJECTED, requestId, "Chat database unavailable");
+        } finally {
             Db.release(connection);
         }
     }
 
+    // 방의 최근 메시지 200개
     Map<String, Object> history(long roomId, String userText, String requestId) {
         UUID member;
-        try { member = userId(userText); }
-        catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
-        if (roomId <= 0) return error(requestId, "Invalid room");
+        try {
+            member = userId(userText);
+        } catch (IllegalArgumentException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid user");
+        }
+        if (roomId <= 0) {
+            return Reply.fail(REJECTED, requestId, "Invalid room");
+        }
         Connection connection = null;
         try {
-            connection = connect();
-            if (!isMember(connection, roomId, member)) return error(requestId, "Not a room member");
+            connection = Db.connect();
+            if (!isMember(connection, roomId, member)) {
+                return Reply.fail(REJECTED, requestId, "Not a room member");
+            }
             List<Map<String, Object>> messages = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
                     "select * from (select m.id,m.sender_id,case when p.seller_id=? then coalesce(m.seller_content,m.content) "
@@ -208,76 +237,109 @@ final class JdbcChat {
                 query.setObject(1, member);
                 query.setLong(2, roomId);
                 try (ResultSet row = query.executeQuery()) {
-                    while (row.next()) messages.add(message(row));
+                    while (row.next()) {
+                        messages.add(message(row));
+                    }
                 }
             }
-            Map<String, Object> result = reply("CHAT_HISTORY", requestId);
+            Map<String, Object> result = Reply.ok("CHAT_HISTORY", requestId);
             result.put("messages", messages);
             return result;
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+        } catch (SQLException failure) {
+            return Reply.fail(REJECTED, requestId, "Chat database unavailable");
+        } finally {
             Db.release(connection);
         }
     }
 
+    // 어디까지 읽었는지 저장 (안 읽은 메시지 빨간 점에 쓰인다)
     Map<String, Object> markRead(long roomId, String userText, long messageId, String requestId) {
         UUID member;
-        try { member = userId(userText); }
-        catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
-        if (roomId <= 0 || messageId <= 0) return error(requestId, "Invalid message");
+        try {
+            member = userId(userText);
+        } catch (IllegalArgumentException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid user");
+        }
+        if (roomId <= 0 || messageId <= 0) {
+            return Reply.fail(REJECTED, requestId, "Invalid message");
+        }
         long readId;
         Connection connection = null;
         try {
-            connection = connect();
-            try (PreparedStatement update = connection.prepareStatement( "update public.chat_room_members set last_read_id=greatest(last_read_id,least(?," + "coalesce((select max(id) from public.messages where room_id=?),0))) " + "where room_id=? and user_id=? returning last_read_id")) {
-                update.setLong(1, messageId); update.setLong(2, roomId);
-                update.setLong(3, roomId); update.setObject(4, member);
+            connection = Db.connect();
+            // 읽은 위치는 뒤로 가지 않고, 그 방의 마지막 메시지 번호를 넘지 않는다.
+            try (PreparedStatement update = connection.prepareStatement(
+                    "update public.chat_room_members set last_read_id=greatest(last_read_id,least(?,"
+                    + "coalesce((select max(id) from public.messages where room_id=?),0))) "
+                    + "where room_id=? and user_id=? returning last_read_id")) {
+                update.setLong(1, messageId);
+                update.setLong(2, roomId);
+                update.setLong(3, roomId);
+                update.setObject(4, member);
                 try (ResultSet row = update.executeQuery()) {
-                    if (!row.next()) return error(requestId, "Not a room member");
+                    if (!row.next()) {
+                        return Reply.fail(REJECTED, requestId, "Not a room member");
+                    }
                     readId = row.getLong(1);
                 }
             }
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+        } catch (SQLException failure) {
+            return Reply.fail(REJECTED, requestId, "Chat database unavailable");
+        } finally {
             Db.release(connection);
         }
         Map<String, Object> event = new HashMap<>();
+        // 같은 계정으로 켜 둔 다른 화면에서도 빨간 점이 꺼지게 알린다.
         event.put("type", "CHAT_READ");
         event.put("roomId", roomId);
         event.put("messageId", readId);
         event.put("memberIds", List.of(member.toString()));
         events.send(event);
-        Map<String, Object> result = reply("CHAT_READ_SAVED", requestId);
+        Map<String, Object> result = Reply.ok("CHAT_READ_SAVED", requestId);
         result.put("messageId", readId);
         return result;
     }
 
+    // 메시지 저장 후 방의 두 사람에게만 이벤트로 보낸다.
     Map<String, Object> send(long roomId, String userText, String content, String requestId) {
         UUID member;
-        try { member = userId(userText); }
-        catch (IllegalArgumentException invalid) { return error(requestId, "Invalid user"); }
-        if (roomId <= 0 || content == null || content.isBlank() || content.length() > 2000)
-            return error(requestId, "Invalid message");
+        try {
+            member = userId(userText);
+        } catch (IllegalArgumentException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid user");
+        }
+        if (roomId <= 0 || content == null || content.isBlank() || content.length() > 2000) {
+            return Reply.fail(REJECTED, requestId, "Invalid message");
+        }
         Connection connection = null;
         try {
-            connection = connect();
+            connection = Db.connect();
             connection.setAutoCommit(false);
             try {
                 if (!isMember(connection, roomId, member)) {
                     connection.rollback();
-                    return error(requestId, "Not a room member");
+                    return Reply.fail(REJECTED, requestId, "Not a room member");
                 }
                 Map<String, Object> saved;
                 try (PreparedStatement insert = connection.prepareStatement(
                         "insert into public.messages(room_id,sender_id,content) values(?,?,?) "
                         + "returning id,room_id,sender_id,content,kind,created_at")) {
-                    insert.setLong(1, roomId); insert.setObject(2, member); insert.setString(3, content.trim());
-                    try (ResultSet row = insert.executeQuery()) { row.next(); saved = message(row); }
+                    insert.setLong(1, roomId);
+                    insert.setObject(2, member);
+                    insert.setString(3, content.trim());
+                    try (ResultSet row = insert.executeQuery()) {
+                        row.next();
+                        saved = message(row);
+                    }
                 }
                 List<String> members = new ArrayList<>();
                 try (PreparedStatement query = connection.prepareStatement(
                         "select user_id from public.chat_room_members where room_id=?")) {
                     query.setLong(1, roomId);
                     try (ResultSet row = query.executeQuery()) {
-                        while (row.next()) members.add(row.getString(1));
+                        while (row.next()) {
+                            members.add(row.getString(1));
+                        }
                     }
                 }
                 connection.commit();
@@ -286,15 +348,17 @@ final class JdbcChat {
                 event.put("message", saved);
                 event.put("memberIds", members);
                 events.send(event);
-                Map<String, Object> result = reply("CHAT_MESSAGE_SAVED", requestId);
+                Map<String, Object> result = Reply.ok("CHAT_MESSAGE_SAVED", requestId);
                 result.put("message", saved);
                 result.put("memberIds", members);
                 return result;
             } catch (SQLException failure) {
                 connection.rollback();
-                return error(requestId, "메시지를 저장할 수 없습니다.");
+                return Reply.fail(REJECTED, requestId, "Message not saved");
             }
-        } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); } finally {
+        } catch (SQLException failure) {
+            return Reply.fail(REJECTED, requestId, "Chat database unavailable");
+        } finally {
             Db.release(connection);
         }
     }
@@ -302,16 +366,22 @@ final class JdbcChat {
     private static boolean isMember(Connection connection, long roomId, UUID user) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement(
                 "select 1 from public.chat_room_members where room_id=? and user_id=?")) {
-            query.setLong(1, roomId); query.setObject(2, user);
-            try (ResultSet row = query.executeQuery()) { return row.next(); }
+            query.setLong(1, roomId);
+            query.setObject(2, user);
+            try (ResultSet row = query.executeQuery()) {
+                return row.next();
+            }
         }
     }
 
     private static Map<String, Object> message(ResultSet row) throws SQLException {
         Map<String, Object> result = new HashMap<>();
         result.put("id", row.getLong("id"));
-        try { result.put("room_id", row.getLong("room_id")); }
-        catch (SQLException ignored) { }
+        try {
+            result.put("room_id", row.getLong("room_id"));
+        } catch (SQLException noColumn) {
+            // 채팅 기록 조회처럼 room_id 열을 가져오지 않은 경우에는 넣지 않는다.
+        }
         result.put("sender_id", row.getString("sender_id"));
         result.put("content", row.getString("content"));
         result.put("kind", row.getString("kind"));

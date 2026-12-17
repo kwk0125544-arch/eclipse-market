@@ -8,7 +8,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+// 상품 조회수 세기
 final class JdbcViews {
+    private static final String REJECTED = "VIEW_REJECTED";
+    // 같은 사람(viewer)은 24시간에 한 번만 센다. 판매자 본인이 본 것은 세지 않는다.
+    // 기록 저장과 조회수 증가를 쿼리 하나로 해서, 동시에 여러 번 열어도 한 번만 오른다.
     private static final String COUNT_VIEW = "with counted as ("
             + " insert into public.product_views(product_id, viewer, counted_at)"
             + " select id, ?, now() from public.products where id = ? and seller_id is distinct from ?"
@@ -24,21 +28,20 @@ final class JdbcViews {
         this.events = events;
     }
 
-    private static Map<String, Object> reject(String requestId, String message) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", "VIEW_REJECTED");
-        result.put("requestId", requestId);
-        result.put("message", message);
-        return result;
-    }
-
     Map<String, Object> view(long productId, String viewer, String userText, String requestId) {
-        if (productId <= 0) return reject(requestId, "Invalid product");
-        if (viewer == null || viewer.isBlank() || viewer.length() > 80) return reject(requestId, "Invalid viewer");
+        if (productId <= 0) {
+            return Reply.fail(REJECTED, requestId, "Invalid product");
+        }
+        if (viewer == null || viewer.isBlank() || viewer.length() > 80) {
+            return Reply.fail(REJECTED, requestId, "Invalid viewer");
+        }
         UUID user = null;
         if (userText != null && !userText.isBlank()) {
-            try { user = UUID.fromString(userText); }
-            catch (IllegalArgumentException invalid) { return reject(requestId, "Invalid user"); }
+            try {
+                user = UUID.fromString(userText);
+            } catch (IllegalArgumentException invalid) {
+                return Reply.fail(REJECTED, requestId, "Invalid user");
+            }
         }
 
         Long count = null;
@@ -50,7 +53,11 @@ final class JdbcViews {
                 update.setString(1, viewer);
                 update.setLong(2, productId);
                 update.setObject(3, user);
-                try (ResultSet row = update.executeQuery()) { if (row.next()) count = row.getLong(1); }
+                try (ResultSet row = update.executeQuery()) {
+                    if (row.next()) {
+                        count = row.getLong(1);
+                    }
+                }
             }
             counted = count != null;
             if (!counted) {
@@ -58,13 +65,15 @@ final class JdbcViews {
                         "select view_count from public.products where id = ?")) {
                     query.setLong(1, productId);
                     try (ResultSet row = query.executeQuery()) {
-                        if (!row.next()) return reject(requestId, "Product not found");
+                        if (!row.next()) {
+                            return Reply.fail(REJECTED, requestId, "Product not found");
+                        }
                         count = row.getLong(1);
                     }
                 }
             }
         } catch (SQLException unavailable) {
-            return reject(requestId, "Database unavailable");
+            return Reply.fail(REJECTED, requestId, "Database unavailable");
         } finally {
             Db.release(connection);
         }

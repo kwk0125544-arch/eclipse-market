@@ -9,7 +9,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+// 배송지 저장 (결제한 구매자만, 거래가 끝나기 전까지 고칠 수 있다)
 final class JdbcShipping {
+    private static final String REJECTED = "SHIPPING_REJECTED";
+
+    // 배송지 한 건. 앞뒤 공백을 지우고, 전화번호의 '-'와 띄어쓰기를 뺀 값으로 저장한다.
     static class Address {
         String recipient;
         String phone;
@@ -40,6 +44,7 @@ final class JdbcShipping {
             return text == null ? "" : text.strip();
         }
 
+        // 받는 분, 전화번호(0으로 시작 9~12자리), 우편번호 5자리, 주소 길이 검사
         boolean valid() {
             return !recipient.isEmpty() && recipient.length() <= 40 && phone.matches("0[0-9]{8,11}")
                     && postcode.matches("[0-9]{5}") && !address.isEmpty() && address.length() <= 200
@@ -58,21 +63,8 @@ final class JdbcShipping {
         this.events = events;
     }
 
-    private static Map<String, Object> reply(String type, String requestId) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", type);
-        result.put("requestId", requestId);
-        return result;
-    }
-
-    private static Map<String, Object> reject(String requestId, String message) {
-        Map<String, Object> result = reply("SHIPPING_REJECTED", requestId);
-        result.put("message", message);
-        return result;
-    }
-
     private static Map<String, Object> saved(String requestId, String result) {
-        Map<String, Object> saved = reply("SHIPPING_SAVED", requestId);
+        Map<String, Object> saved = Reply.ok("SHIPPING_SAVED", requestId);
         saved.put("result", result);
         return saved;
     }
@@ -89,11 +81,17 @@ final class JdbcShipping {
         }
     }
 
+    // 배송지가 바뀐 경우에만 저장하고 판매자에게 알린다.
     Map<String, Object> save(String buyerText, long productId, Address address, String requestId) {
         UUID buyer;
-        try { buyer = UUID.fromString(buyerText); }
-        catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid user"); }
-        if (!address.valid()) return reject(requestId, "Invalid address");
+        try {
+            buyer = UUID.fromString(buyerText);
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            return Reply.fail(REJECTED, requestId, "Invalid user");
+        }
+        if (!address.valid()) {
+            return Reply.fail(REJECTED, requestId, "Invalid address");
+        }
 
         Connection connection = null;
         try {
@@ -107,8 +105,14 @@ final class JdbcShipping {
                         "select id, buyer_id, seller_id, status from public.transactions where product_id = ? for update")) {
                     lock.setLong(1, productId);
                     try (ResultSet row = lock.executeQuery()) {
-                        if (!row.next()) { connection.rollback(); return reject(requestId, "No trade"); }
-                        if (!buyer.equals(row.getObject(2, UUID.class))) { connection.rollback(); return reject(requestId, "Not the buyer"); }
+                        if (!row.next()) {
+                            connection.rollback();
+                            return Reply.fail(REJECTED, requestId, "No trade");
+                        }
+                        if (!buyer.equals(row.getObject(2, UUID.class))) {
+                            connection.rollback();
+                            return Reply.fail(REJECTED, requestId, "Not the buyer");
+                        }
                         transactionId = row.getLong(1);
                         seller = row.getObject(3, UUID.class);
                         status = row.getString(4);
@@ -116,34 +120,46 @@ final class JdbcShipping {
                 }
                 if (!"MATCHED".equals(status) && !"IN_PROGRESS".equals(status)) {
                     connection.rollback();
-                    return reject(requestId, "Trade closed");
+                    return Reply.fail(REJECTED, requestId, "Trade closed");
                 }
                 boolean paid;
                 long roomId;
                 try (PreparedStatement query = connection.prepareStatement(
                         "select exists(select 1 from public.payments where transaction_id = ?), "
                         + "(select id from public.chat_rooms where transaction_id = ? order by id limit 1)")) {
-                    query.setLong(1, transactionId); query.setLong(2, transactionId);
+                    query.setLong(1, transactionId);
+                    query.setLong(2, transactionId);
                     try (ResultSet row = query.executeQuery()) {
                         row.next();
                         paid = row.getBoolean(1);
                         roomId = row.getLong(2);
-                        if (row.wasNull()) throw new SQLException("Trade room missing");
+                        if (row.wasNull()) {
+                            throw new SQLException("Trade room missing");
+                        }
                     }
                 }
-                if (!paid) { connection.rollback(); return reject(requestId, "Address before payment"); }
+                if (!paid) {
+                    connection.rollback();
+                    return Reply.fail(REJECTED, requestId, "Address before payment");
+                }
 
                 Address before = find(connection, transactionId);
-                if (address.sameAs(before)) { connection.rollback(); return saved(requestId, "SAME"); }
+                if (address.sameAs(before)) {
+                    connection.rollback();
+                    return saved(requestId, "SAME");
+                }
                 try (PreparedStatement upsert = connection.prepareStatement(
                         "insert into public.shipping_addresses(transaction_id, recipient, phone, postcode, address, detail, request) "
                         + "values (?, ?, ?, ?, ?, ?, ?) on conflict (transaction_id) do update set recipient = excluded.recipient, "
                         + "phone = excluded.phone, postcode = excluded.postcode, address = excluded.address, "
                         + "detail = excluded.detail, request = excluded.request, updated_at = now()")) {
                     upsert.setLong(1, transactionId);
-                    upsert.setString(2, address.recipient); upsert.setString(3, address.phone);
-                    upsert.setString(4, address.postcode); upsert.setString(5, address.address);
-                    upsert.setString(6, address.detail); upsert.setString(7, address.request);
+                    upsert.setString(2, address.recipient);
+                    upsert.setString(3, address.phone);
+                    upsert.setString(4, address.postcode);
+                    upsert.setString(5, address.address);
+                    upsert.setString(6, address.detail);
+                    upsert.setString(7, address.request);
                     upsert.executeUpdate();
                 }
                 boolean first = before == null;
@@ -172,10 +188,10 @@ final class JdbcShipping {
                 return saved(requestId, first ? "ENTERED" : "EDITED");
             } catch (SQLException failure) {
                 connection.rollback();
-                return reject(requestId, "Address could not be saved");
+                return Reply.fail(REJECTED, requestId, "Address could not be saved");
             }
         } catch (SQLException unavailable) {
-            return reject(requestId, "Database unavailable");
+            return Reply.fail(REJECTED, requestId, "Database unavailable");
         } finally {
             Db.release(connection);
         }
