@@ -6,16 +6,10 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-/**
- * Favorites (찜) saved per account in public.favorites.
- * The Java server can count everyone's favorites (the browser may only see its own rows),
- * and it tells people when an auction they saved is about to end.
- */
 final class JdbcFavorites {
     private static final long ENDING_SOON_SECONDS = 60;
 
     private final Consumer<Map<String, Object>> events;
-    /** Auctions already announced as ending soon, with the end time we announced. */
     private final Map<Long, Instant> announced = new ConcurrentHashMap<>();
 
     JdbcFavorites(Consumer<Map<String, Object>> events) {
@@ -35,7 +29,6 @@ final class JdbcFavorites {
         return result;
     }
 
-    /** Adds the product to the user's favorites, or removes it if it is already there. */
     Map<String, Object> toggle(long productId, String userText, String requestId) {
         UUID user;
         try { user = UUID.fromString(userText); }
@@ -73,7 +66,7 @@ final class JdbcFavorites {
                 changed.put("type", "FAVORITE_COUNT");
                 changed.put("productId", productId);
                 changed.put("count", count);
-                events.accept(changed); // Everyone's screen shows the new number.
+                events.accept(changed);
 
                 Map<String, Object> result = reply("FAVORITE_UPDATED", requestId);
                 result.put("productId", productId);
@@ -89,7 +82,6 @@ final class JdbcFavorites {
         }
     }
 
-    /** Favorite counts for every product, plus which products this user saved (none when signed out). */
     Map<String, Object> summary(String userText, String requestId) {
         UUID user = null;
         if (userText != null && !userText.isBlank()) {
@@ -120,7 +112,6 @@ final class JdbcFavorites {
         }
     }
 
-    /** Runs on the timer: tells people who saved an auction that it ends within a minute. */
     void announceEndingSoon() {
         String sql = "select a.product_id, p.title, a.ends_at, array_agg(f.user_id::text) as members "
                 + "from public.auctions a "
@@ -135,7 +126,6 @@ final class JdbcFavorites {
                 while (row.next()) {
                     long auctionId = row.getLong("product_id");
                     Instant endsAt = row.getTimestamp("ends_at").toInstant();
-                    // Announce once per auction; an anti-sniping extension does not repeat it.
                     if (announced.putIfAbsent(auctionId, endsAt) != null) continue;
                     Map<String, Object> event = new HashMap<>();
                     event.put("type", "LIKED_AUCTION_ENDING");
@@ -153,7 +143,6 @@ final class JdbcFavorites {
             Instant forgetBefore = Instant.now().minusSeconds(3_600);
             announced.values().removeIf(end -> end.isBefore(forgetBefore));
         } catch (SQLException unavailable) {
-            // The next timer tick tries again.
         }
     }
 }

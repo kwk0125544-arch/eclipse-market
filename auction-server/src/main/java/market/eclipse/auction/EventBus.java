@@ -14,23 +14,9 @@ import java.util.function.Consumer;
 import org.postgresql.PGConnection;
 import org.postgresql.PGNotification;
 
-/**
- * Shares events between every auction server that uses the same database.
- *
- * Each team member runs their own Java + Node servers. Without this, a chat
- * message or bid handled by one computer's server only reached the browsers
- * connected to that same server. Now every event is sent to a PostgreSQL
- * channel (NOTIFY); every server LISTENs on it and passes what it hears to its
- * own web server, so all browsers get it no matter which server handled it.
- *
- * Events are sent by one background thread on its own connection. The code that
- * publishes (a bid, a chat message, a 찜) often still holds a pooled connection,
- * so asking the pool for a second one there could leave every request waiting
- * on each other when many arrive at once.
- */
 final class EventBus {
     private static final String CHANNEL = "eclipse_events";
-    private static final int MAX_PAYLOAD_BYTES = 7_900; // PostgreSQL limit is 8000 bytes
+    private static final int MAX_PAYLOAD_BYTES = 7_900;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final Consumer<Map<String, Object>> deliverLocally;
@@ -50,9 +36,8 @@ final class EventBus {
         sender.start();
     }
 
-    /** Sends the event to all servers. If the channel is down, at least this server's browsers get it. */
     void publish(Map<String, Object> event) {
-        if (listening) outbox.add(event); // Returns at once; the sender thread does the rest in order.
+        if (listening) outbox.add(event);
         else deliverLocally.accept(event);
     }
 
@@ -71,12 +56,12 @@ final class EventBus {
                 try (PreparedStatement notify = connection.prepareStatement("select pg_notify(?, ?)")) {
                     notify.setString(1, CHANNEL);
                     notify.setString(2, json);
-                    notify.execute(); // Our own listener hears it too and delivers it locally.
+                    notify.execute();
                 }
             } catch (Exception failure) {
                 System.err.println("Event channel unavailable, delivering locally: " + failure.getMessage());
                 if (connection != null) {
-                    try { connection.close(); } catch (SQLException ignored) { /* Reopened next time. */ }
+                    try { connection.close(); } catch (SQLException ignored) { }
                     connection = null;
                 }
                 deliverLocally.accept(event);
@@ -107,7 +92,6 @@ final class EventBus {
                         }
                     }
                     if (System.currentTimeMillis() - lastCheck > 30_000) {
-                        // A quiet connection can be dropped by the network; a tiny query notices that.
                         try (Statement ping = connection.createStatement()) { ping.execute("select 1"); }
                         lastCheck = System.currentTimeMillis();
                     }

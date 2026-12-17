@@ -12,17 +12,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/**
- * 즉시구매 (of a fixed-price product or an auction) and 낙찰 결제 (an auction won by bidding) with a mock
- * payment. No money moves and no card or account number is ever received.
- *
- * The payment, the trade, the sold product, the chat room and its "판매가 완료됐어요" notice are
- * one transaction: all of them are saved or none, so nobody can pay for a product they did not
- * get. A fixed-price product locks its product row (like 판매 확정, 수정 and 내리기) and an auction
- * locks its auction row (like bids and the timer), so when several people pay at once exactly
- * one succeeds and the others are not charged. A won auction is already sold, so its winner pays
- * later for the saved trade, whose row is locked (like 거래 완료).
- */
 final class JdbcPayments {
     private static final Map<String, String> METHODS =
             Map.of("CARD", "카드", "TRANSFER", "계좌이체", "EASY_PAY", "간편결제");
@@ -54,12 +43,6 @@ final class JdbcPayments {
         return result;
     }
 
-    /**
-     * Pays for a product and finishes the sale.
-     *
-     * @param expected the price the buyer saw; if the seller changed it meanwhile, nothing is paid
-     * @param orderText one id per checkout; the same one again returns the first result
-     */
     Map<String, Object> purchase(long productId, String buyerText, long expected, String method,
                                  String orderText, String requestId) {
         UUID buyer, order;
@@ -75,7 +58,7 @@ final class JdbcPayments {
             try {
                 String saleType;
                 try (PreparedStatement query = connection.prepareStatement(
-                        "select sale_type from public.products where id = ?")) { // Never changes after listing.
+                        "select sale_type from public.products where id = ?")) {
                     query.setLong(1, productId);
                     try (ResultSet row = query.executeQuery()) {
                         if (!row.next()) { connection.rollback(); return reject(requestId, "Product not found"); }
@@ -84,7 +67,6 @@ final class JdbcPayments {
                 }
                 boolean auction = "AUCTION".equals(saleType);
                 if (!auction) {
-                    // CHAT_OPEN takes the same lock, so the buyer never ends up with two rooms.
                     try (PreparedStatement lock = connection.prepareStatement("select pg_advisory_xact_lock(?)")) {
                         lock.setLong(1, productId);
                         lock.execute();
@@ -110,7 +92,6 @@ final class JdbcPayments {
                     }
                 }
 
-                // Checked after the lock, so a retry waits for the first attempt to finish.
                 Map<String, Object> earlier = alreadyPaid(connection, order, productId, buyer, requestId);
                 if (earlier != null) { connection.rollback(); return earlier; }
                 String problem = buyer.equals(seller) ? "Seller cannot buy"
@@ -133,7 +114,7 @@ final class JdbcPayments {
                     after.addAll(sale.events());
                 } else {
                     roomId = sellFixedPrice(connection, productId, seller, buyer, price);
-                    after.add(event("PRODUCT_UPDATED", productId)); // The product leaves everyone's list.
+                    after.add(event("PRODUCT_UPDATED", productId));
                 }
                 after.addAll(savePayment(connection, order, productId, seller, buyer, price, method, roomId,
                         "결제가 완료되어 판매가 완료됐어요"));
@@ -150,10 +131,6 @@ final class JdbcPayments {
         }
     }
 
-    /**
-     * 낙찰 결제: the winner of an auction pays for the trade the timer made. The transaction row is
-     * locked, so paying twice at once, or paying and pressing 거래 완료 at once, happens in order.
-     */
     Map<String, Object> payWon(long productId, String buyerText, long expected, String method,
                                String orderText, String requestId) {
         UUID buyer, order;
@@ -189,7 +166,6 @@ final class JdbcPayments {
                 if (earlier != null) { connection.rollback(); return earlier; }
                 boolean hasPayment;
                 long roomId;
-                // A new statement after the lock, so it sees a payment committed while this one waited.
                 try (PreparedStatement query = connection.prepareStatement(
                         "select exists(select 1 from public.payments where transaction_id = ?), "
                         + "(select id from public.chat_rooms where transaction_id = ? order by id limit 1)")) {
@@ -221,7 +197,6 @@ final class JdbcPayments {
         }
     }
 
-    /** Saves the payment of this product's trade and its chat notice; returns the events to send after commit. */
     private static List<Map<String, Object>> savePayment(Connection connection, UUID order, long productId, UUID seller,
                                                          UUID buyer, long price, String method, long roomId, String notice)
             throws SQLException {
@@ -243,7 +218,6 @@ final class JdbcPayments {
         return after;
     }
 
-    /** After the commit: sends the live events, saves both notifications and returns the reply. */
     private Map<String, Object> paid(List<Map<String, Object>> after, String requestId, long productId, UUID seller,
                                      UUID buyer, long price, long roomId, String sellerNotice) {
         System.out.printf("Product %d paid for %d, room %d%n", productId, price, roomId);
@@ -256,7 +230,6 @@ final class JdbcPayments {
         return accepted(requestId, productId, price, roomId);
     }
 
-    /** The first result of this checkout, a rejection if its id belongs to something else, or null if it is new. */
     private static Map<String, Object> alreadyPaid(Connection connection, UUID order, long productId, UUID buyer,
                                                    String requestId) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement(
@@ -273,7 +246,6 @@ final class JdbcPayments {
         }
     }
 
-    /** Saves the trade and returns its chat room: the buyer's inquiry room if they already talked, or a new one. */
     private static long sellFixedPrice(Connection connection, long productId, UUID seller, UUID buyer, long price)
             throws SQLException {
         long transactionId;

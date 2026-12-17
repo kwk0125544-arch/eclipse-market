@@ -1,5 +1,3 @@
--- 가격 상한을 1억에서 100억으로 올립니다 (시작가와 즉시구매가). Run once in the Supabase SQL Editor.
--- The same limits are in schema.sql, product_setup.sql and storage_setup.sql for new setups.
 CREATE OR REPLACE FUNCTION public.create_listing(p_sale_type text, p_title text, p_description text, p_category text, p_condition_grade text, p_price numeric, p_buy_now_price numeric, p_duration_seconds integer, p_image_path text)
  RETURNS bigint
  LANGUAGE plpgsql

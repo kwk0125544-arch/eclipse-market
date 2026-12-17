@@ -1,5 +1,3 @@
--- Public product photos with owner-scoped write access.
-
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'product-images',
@@ -41,7 +39,6 @@ using (
   and (storage.foldername(name))[1] = (select auth.uid())::text
 );
 
--- Replace the earlier 8-argument listing function with image-aware creation.
 drop function if exists public.create_listing(text, text, text, text, text, numeric, numeric, integer);
 
 create or replace function public.create_listing(

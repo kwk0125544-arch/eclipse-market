@@ -1,4 +1,3 @@
-/* Event mini-game. The browser draws it; the Java server checks every stage and pays the points. */
 (() => {
   const STAGE_CONFIG = Object.freeze([
     { seconds: 15, target: 10, interval: 1000, visible: 900 },
@@ -9,7 +8,6 @@
   ]);
   let root, stage = 0, score = 0, remaining = 0, mode = 'intro', active = -1, bomb = false, hit = false, checking = false;
   let refusal = '', reward = null;
-  // The mole of this game (drawn as SVG, so it scales with the board). hit = dizzy face after a catch.
   const mole = hit => `<svg class="mole-art${hit ? ' dizzy' : ''}" viewBox="0 0 100 100" aria-hidden="true">`
     + '<path d="M18 104V58C18 31 32 16 50 16S82 31 82 58v46z" fill="#7a5238"/>'
     + '<path d="M45 18q5-9 10 0" fill="none" stroke="#7a5238" stroke-width="3.5" stroke-linecap="round"/>'
@@ -57,7 +55,6 @@
     }
     root.innerHTML = `<section class="mole-panel"><div class="mole-hud"><span>STAGE <b>${stage + 1}/5</b></span><span>잡은 수 <b>${score}/${config.target}</b></span><span>남은 시간 <b class="mole-time">${remaining}초</b></span></div><div class="mole-progress"><span style="width:${remaining / config.seconds * 100}%"></span></div><p class="mole-help">두더지를 클릭하거나 터치하세요. 💣 폭탄은 피하세요!</p><div class="mole-board" aria-label="두더지 구멍 9개">${Array.from({length:9}, (_,i) => `<button type="button" class="mole-hole${i===active ? ' up' : ''}${i===active && hit ? ' hit' : ''}" data-hole="${i}" aria-label="${i===active ? bomb ? '폭탄' : '두더지' : '빈 구멍'}">${i===active ? bomb ? '💣' : `<span class="mole-pit">${mole(hit)}</span>` : ''}</button>`).join('')}</div><div class="mole-notice" role="status" hidden></div></section>`;
   };
-  // A cleared stage only counts after the Java server accepts it (it refuses impossibly fast clears).
   const endStage = async success => {
     clearTimers(); active = -1;
     if (!success) { mode = 'over'; view(); return; }
@@ -93,7 +90,6 @@
   const click = async event => {
     const action = event.target.closest('[data-mole]')?.dataset.mole;
     if (action === 'start') {
-      // Same "로그인이 필요한 서비스입니다" window as 찜, 채팅, 입찰.
       if (typeof requireLogin === 'function' && !requireLogin('두더지 이벤트에 참여하려면 먼저 로그인해 주세요.')) return;
       if (checking) return;
       checking = true;
@@ -128,8 +124,6 @@
   };
   window.MoleGame = {
     STAGE_CONFIG,
-    // render() runs again on every live update (a bid anywhere, a 찜 count...). Re-mounting would
-    // restart the game in the middle of a stage, so a game already on screen is left alone.
     mount(container) { if (root === container && container.querySelector('.mole-panel')) return; clearTimers(); root = container; refusal = ''; reward = null; stage = 0; mode = 'intro'; root.addEventListener('click', click); view(); fetch('/api/event/mole/status').then(async response => { if (response.ok && (await response.json()).playedToday && root === container && mode === 'intro') { mode = 'blocked'; view(); } }).catch(() => {}); },
     cleanup() { clearTimers(); root?.removeEventListener('click', click); root = null; }
   };

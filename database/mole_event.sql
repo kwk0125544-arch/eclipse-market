@@ -1,4 +1,3 @@
--- Run once in Supabase SQL Editor. One entry per account per Korean calendar day.
 create table if not exists public.mole_event_entries (
   user_id uuid not null references auth.users(id) on delete cascade,
   play_date date not null,

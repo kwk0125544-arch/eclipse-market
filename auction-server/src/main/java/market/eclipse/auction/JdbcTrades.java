@@ -3,7 +3,6 @@ package market.eclipse.auction;
 import java.sql.*;
 import java.util.*;
 
-/** The finished auctions and sold products a user took part in (buying is in JdbcPayments). */
 final class JdbcTrades {
     private final String url = System.getenv("DATABASE_URL");
     private final String user = System.getenv("DATABASE_USER");
@@ -14,7 +13,6 @@ final class JdbcTrades {
                 && password != null && !password.isBlank();
     }
 
-    /** Finished auctions the user sold, won, or bid on, in the same shape as the product list API. */
     Map<String, Object> closedProducts(String userText, String requestId) {
         Map<String, Object> result = new HashMap<>();
         result.put("requestId", requestId);
@@ -29,10 +27,8 @@ final class JdbcTrades {
                 + "from public.products p left join public.auctions a on a.product_id=p.id "
                 + "left join public.transactions t on t.product_id=p.id "
                 + "left join public.profiles s on s.id=p.seller_id "
-                // Finished auctions the person sold, won or bid on ...
                 + "where (a.product_id is not null and a.status<>'OPEN' and a.status<>'SCHEDULED' and (p.seller_id=? or a.winner_id=? "
                 + "or exists(select 1 from public.bids b where b.auction_id=p.id and b.bidder_id=?))) "
-                // ... and fixed-price products they sold or bought (판매 확정).
                 + "or (a.product_id is null and p.status='SOLD' and (t.seller_id=? or t.buyer_id=?)) "
                 + "order by coalesce(a.ends_at, t.created_at) desc limit 50";
         try (Connection connection = Db.connect();

@@ -5,13 +5,6 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
 
-/**
- * Closes auctions whose end time has passed. A scheduler calls {@link #closeDue()} every second.
- * Each auction is closed in its own transaction that locks the same auctions row as bidding
- * (SELECT ... FOR UPDATE), so a bid and the close can never interleave: either the bid commits
- * first (and may extend ends_at, which the closer then re-checks) or the close commits first
- * (and the bid sees status SOLD/EXPIRED and is rejected).
- */
 final class JdbcAuctionCloser {
     private final String url = System.getenv("DATABASE_URL");
     private final String user = System.getenv("DATABASE_USER");
@@ -28,7 +21,6 @@ final class JdbcAuctionCloser {
                 && password != null && !password.isBlank();
     }
 
-    /** Runs on the scheduler thread; must never throw or the scheduler stops repeating it. */
     void closeDue() {
         try (Connection connection = Db.connect()) {
             List<Long> due = new ArrayList<>();
@@ -52,7 +44,6 @@ final class JdbcAuctionCloser {
         }
     }
 
-    /** Returns the events to publish after the transaction commits (empty if nothing changed). */
     private List<Map<String, Object>> closeOne(Connection connection, long auctionId) throws SQLException {
         connection.setAutoCommit(false);
         try {
@@ -62,7 +53,6 @@ final class JdbcAuctionCloser {
                     + "join public.products p on p.id=a.product_id where a.product_id=? for update of a")) {
                 lock.setLong(1, auctionId);
                 try (ResultSet row = lock.executeQuery()) {
-                    // A bid may have extended the auction, or another close may have won the race.
                     if (!row.next() || !"OPEN".equals(row.getString("status"))
                             || row.getTimestamp("ends_at").toInstant().isAfter(Instant.now())) {
                         connection.rollback();
@@ -110,7 +100,6 @@ final class JdbcAuctionCloser {
         }
     }
 
-    /** Saves 낙찰/판매 notifications for both people after the sale is committed. */
     private static void notifySale(long auctionId, UUID seller, UUID buyer, long price, long roomId) {
         String chat = "#/chat/server-room-" + roomId;
         JdbcNotifications.aboutProduct(buyer, "WON", auctionId, "{title}을(를) " + JdbcNotifications.won(price)
@@ -119,13 +108,8 @@ final class JdbcAuctionCloser {
                 + "에 낙찰됐어요. 구매자가 결제하면 채팅방에 알려 드려요.", chat);
     }
 
-    /** What a finished sale created: its private chat room and the events to publish after commit. */
     record Sale(long roomId, List<Map<String, Object>> events) {}
 
-    /**
-     * Records a sale inside the caller's transaction, which must already hold the auction row lock.
-     * Used by both the timer close and a paid buy-now (JdbcPayments), so the two always finish a sale the same way.
-     */
     static Sale completeSale(Connection connection, long auctionId, UUID seller, UUID winner, long finalPrice)
             throws SQLException {
         try (PreparedStatement sold = connection.prepareStatement(

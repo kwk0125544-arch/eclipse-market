@@ -10,15 +10,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/**
- * 상품 수정과 내리기. The seller can change a fixed-price product while it is on sale. An auction
- * can be changed or taken down only while nobody has bid: once a bid exists, everything (title,
- * photo, description, category, condition and prices) stays as the bidders saw it, so a seller
- * cannot swap the item after people have bid on it.
- *
- * The product and its auction row are locked together (FOR UPDATE), the same auction row a bid
- * locks, so an edit and a bid arriving at the same moment cannot both win.
- */
 final class JdbcProducts {
     private static final long MAX_PRICE = 10_000_000_000L;
     private static final Set<String> CONDITIONS = Set.of("LIKE_NEW", "GOOD", "USED");
@@ -44,7 +35,6 @@ final class JdbcProducts {
 
     private record Locked(String saleType) {}
 
-    /** Locks the product (and its auction) and checks it may still be changed. Returns an error message or null. */
     private static Object lockEditable(Connection connection, long productId, UUID user) throws SQLException {
         String saleType;
         try (PreparedStatement product = connection.prepareStatement(
@@ -58,7 +48,6 @@ final class JdbcProducts {
             }
         }
         if ("AUCTION".equals(saleType)) {
-            // The same row a bid locks: an edit and a bid cannot pass these checks at the same time.
             try (PreparedStatement auction = connection.prepareStatement(
                     "select status, version, exists(select 1 from public.bids b where b.auction_id = a.product_id) "
                     + "from public.auctions a where a.product_id = ? for update of a")) {
@@ -72,7 +61,6 @@ final class JdbcProducts {
         return new Locked(saleType);
     }
 
-    /** Changes title, description, category, condition, price (and buy-now), and the photo when one is given. */
     Map<String, Object> update(String userText, long productId, String title, String description, String category,
                                String condition, long price, Long buyNow, String imagePath, String requestId) {
         UUID user;
@@ -125,7 +113,6 @@ final class JdbcProducts {
         return result;
     }
 
-    /** Takes the product off sale (status CANCELLED). An auction can be taken down only before any bid. */
     Map<String, Object> cancel(String userText, long productId, String requestId) {
         UUID user;
         try { user = UUID.fromString(userText); } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid user"); }
@@ -156,11 +143,6 @@ final class JdbcProducts {
         return result;
     }
 
-    /**
-     * 새 상품 알림. The web server saves a new listing itself (Supabase create_listing), then asks here
-     * so the news goes through the event channel to every team member's server. Only the seller's own
-     * listing, still on sale and made in the last two minutes, is announced, so it cannot be replayed.
-     */
     Map<String, Object> created(String userText, long productId, String requestId) {
         UUID user;
         try { user = UUID.fromString(userText); } catch (IllegalArgumentException | NullPointerException invalid) { return reject(requestId, "Invalid user"); }
@@ -183,14 +165,13 @@ final class JdbcProducts {
         }
         event.put("type", "PRODUCT_CREATED");
         event.put("productId", productId);
-        event.put("sellerId", user.toString()); // The web server keeps it; browsers only learn whether it is theirs.
+        event.put("sellerId", user.toString());
         events.accept(event);
         Map<String, Object> result = reply("PRODUCT_ANNOUNCED", requestId);
         result.put("productId", productId);
         return result;
     }
 
-    /** Every screen reloads the product list (and leaves the page of a removed product). */
     private void announce(String type, long productId) {
         Map<String, Object> event = new HashMap<>();
         event.put("type", type);

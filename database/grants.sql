@@ -1,6 +1,3 @@
--- Run once after schema.sql when automatic table exposure is disabled.
--- Grants allow an operation to reach the RLS policies; they do not bypass RLS.
-
 revoke all on table public.profiles, public.products, public.auctions, public.bids,
   public.transactions, public.chat_rooms, public.chat_room_members, public.messages,
   public.favorites from anon, authenticated;

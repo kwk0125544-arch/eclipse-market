@@ -1,3 +1,1 @@
-# Eclipse Market now uses hosted Supabase PostgreSQL.
-# No local database container is required.
 services: {}

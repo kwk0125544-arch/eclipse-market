@@ -1,5 +1,3 @@
--- Secure, atomic product and auction creation for signed-in users.
-
 grant insert on table public.auctions to authenticated;
 
 drop policy if exists "sellers create own auctions" on public.auctions;

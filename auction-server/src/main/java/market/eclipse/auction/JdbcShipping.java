@@ -10,16 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/**
- * 배송지. After paying, the buyer enters where to send the item and may change it until 거래 완료.
- *
- * The address is personal data. It is returned only by TRADE_INFO, to the buyer and the seller of
- * the trade, and only until 거래 완료. The chat notice, notification and events say that it was
- * entered or changed, never what it is, and database errors are not logged because they can
- * contain the row.
- */
 final class JdbcShipping {
-    /** What the buyer typed. Phone and postcode keep only their digits. */
     record Address(String recipient, String phone, String postcode, String address, String detail, String request) {
         Address {
             recipient = clean(recipient);
@@ -65,14 +56,12 @@ final class JdbcShipping {
         return result;
     }
 
-    /** result: ENTERED or EDITED (the seller was told), or SAME (nothing changed, so nobody was). */
     private static Map<String, Object> saved(String requestId, String result) {
         Map<String, Object> saved = reply("SHIPPING_SAVED", requestId);
         saved.put("result", result);
         return saved;
     }
 
-    /** The saved address of a trade, or null. The caller has checked that the reader may see it. */
     static Address find(Connection connection, long transactionId) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement(
                 "select recipient, phone, postcode, address, detail, request from public.shipping_addresses "
@@ -85,10 +74,6 @@ final class JdbcShipping {
         }
     }
 
-    /**
-     * Saves the address of a paid trade. The trade row is locked (like payment and 거래 완료), so the
-     * address cannot change after 거래 완료. Saving the same address again does not send another notice.
-     */
     Map<String, Object> save(String buyerText, long productId, Address address, String requestId) {
         UUID buyer;
         try { buyer = UUID.fromString(buyerText); }
@@ -118,7 +103,6 @@ final class JdbcShipping {
                 }
                 boolean paid;
                 long roomId;
-                // A new statement after the lock, so it sees a payment that just finished.
                 try (PreparedStatement query = connection.prepareStatement(
                         "select exists(select 1 from public.payments where transaction_id = ?), "
                         + "(select id from public.chat_rooms where transaction_id = ? order by id limit 1)")) {
@@ -145,7 +129,7 @@ final class JdbcShipping {
                     upsert.setString(6, address.detail()); upsert.setString(7, address.request());
                     upsert.executeUpdate();
                 }
-                boolean first = before == null; // Entering and editing send different messages and notifications.
+                boolean first = before == null;
                 List<String> members = List.of(seller.toString(), buyer.toString());
                 List<Map<String, Object>> notices = JdbcChat.systemNotice(connection, roomId, seller, buyer,
                         (first ? "📦 배송지를 입력했어요." : "✏️ 배송지를 수정했어요.")

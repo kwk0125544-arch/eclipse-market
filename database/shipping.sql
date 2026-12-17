@@ -1,6 +1,3 @@
--- 결제한 거래의 배송지. Run once in the Supabase SQL Editor (after payments.sql).
--- Personal data: only the Java server reads and writes it, and it shows it only to the buyer and the
--- seller of that trade until 거래 완료. It is never put in chat messages, notifications or events.
 create table if not exists public.shipping_addresses (
   transaction_id bigint primary key references public.transactions(id) on delete cascade,
   recipient varchar(40) not null,

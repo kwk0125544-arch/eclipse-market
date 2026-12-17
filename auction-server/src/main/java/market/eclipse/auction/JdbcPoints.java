@@ -13,12 +13,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/**
- * 포인트와 상품 홍보권. Points come from clearing the mole event (from the second clear on)
- * and buy tickets: 끌어올리기권 lists a product as new again, 경매 강조 표시권 gives an auction
- * a HOT frame for a day. The balance row is locked (FOR UPDATE) while points are spent, so two
- * tabs buying at the same moment cannot spend the same points twice or go below zero.
- */
 final class JdbcPoints {
     record Item(String id, String label, long price, String description) {}
     static final Map<String, Item> SHOP = new LinkedHashMap<>();
@@ -28,7 +22,6 @@ final class JdbcPoints {
                 new Item("highlight", "🔥 경매 강조 표시권", 200, "내 경매에 24시간 동안 HOT 표시를 달고 먼저 보여 줘요.")))
             SHOP.put(item.id(), item);
     }
-    /** Not sold: unlocked by the first mole event clear. */
     static final String MOLE_EMOTICONS = "mole-emoticons";
     private static final long HIGHLIGHT_HOURS = 24;
 
@@ -55,10 +48,6 @@ final class JdbcPoints {
         try { return UUID.fromString(text); } catch (IllegalArgumentException | NullPointerException invalid) { return null; }
     }
 
-    /**
-     * Adds points once for (reason, ref), inside the caller's transaction. Returns false if this
-     * reward was already paid (for example the same day's mole reward).
-     */
     static boolean grant(Connection connection, UUID user, long amount, String reason, String ref) throws SQLException {
         try (PreparedStatement ledger = connection.prepareStatement(
                 "insert into public.point_ledger(user_id, amount, reason, ref) values (?,?,?,?) "
@@ -75,7 +64,6 @@ final class JdbcPoints {
         return true;
     }
 
-    /** Gives an item once (used for the mole emoticons). Returns false if the account already had it. */
     static boolean unlock(Connection connection, UUID user, String itemId) throws SQLException {
         try (PreparedStatement insert = connection.prepareStatement(
                 "insert into public.user_items(user_id, item_id, quantity) values (?, ?, 1) on conflict do nothing")) {
@@ -84,7 +72,6 @@ final class JdbcPoints {
         }
     }
 
-    /** Balance, tickets held, whether the mole emoticons are unlocked, the shop and recent history. */
     Map<String, Object> summary(String userText, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
@@ -139,7 +126,6 @@ final class JdbcPoints {
         }
     }
 
-    /** Spends points on one ticket. Concurrent buys wait for the locked balance row, so points are spent once. */
     Map<String, Object> buy(String userText, String itemId, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
@@ -173,7 +159,7 @@ final class JdbcPoints {
                 try (PreparedStatement ledger = connection.prepareStatement(
                         "insert into public.point_ledger(user_id, amount, reason, ref) values (?, ?, 'ITEM', ?)")) {
                     ledger.setObject(1, user); ledger.setLong(2, -item.price());
-                    ledger.setString(3, item.id() + ":" + UUID.randomUUID()); // Each purchase is its own entry.
+                    ledger.setString(3, item.id() + ":" + UUID.randomUUID());
                     ledger.executeUpdate();
                 }
                 connection.commit();
@@ -191,10 +177,6 @@ final class JdbcPoints {
         }
     }
 
-    /**
-     * Uses one ticket on the seller's own open product. The product row is locked first, and the
-     * ticket count only goes down while it is above zero, so a ticket is never used twice.
-     */
     Map<String, Object> use(String userText, String itemId, long productId, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
@@ -241,7 +223,6 @@ final class JdbcPoints {
                 }
                 connection.commit();
 
-                // Every screen re-orders its list (bump) or shows the HOT frame (highlight) right away.
                 Map<String, Object> event = new HashMap<>();
                 event.put("type", "PRODUCT_PROMOTED");
                 event.put("productId", productId);
@@ -263,7 +244,6 @@ final class JdbcPoints {
         }
     }
 
-    /** Whether this account may send the mole emoticons. */
     boolean hasMoleEmoticons(String userText) {
         UUID user = user(userText);
         if (user == null) return false;

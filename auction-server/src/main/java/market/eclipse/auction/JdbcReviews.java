@@ -12,17 +12,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/**
- * 거래 완료와 후기·별점.
- *
- * A trade starts when an auction is won, when a product is paid for (JdbcPayments), or when the
- * seller of a fixed-price product picks a buyer in their inquiry chat (판매 확정). The buyer presses 거래 완료 after
- * receiving the item, and only then may write one review (1-5 stars) about the seller.
- * Every step locks the product or the trade row, so pressing a button twice, or from two tabs,
- * changes it once.
- */
 final class JdbcReviews {
-    /** A paid trade with an address completes by itself this long after payment (default 7 days). */
     static final long AUTO_COMPLETE_MINUTES = autoCompleteMinutes();
     private final Consumer<Map<String, Object>> events;
     private boolean lastAutoFailed;
@@ -65,7 +55,6 @@ final class JdbcReviews {
         events.accept(event);
     }
 
-    /** What the chat room should show: the trade (if any), and whether this person may sell or confirm. */
     Map<String, Object> info(String userText, long roomId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
@@ -95,7 +84,6 @@ final class JdbcReviews {
                 try (ResultSet row = query.executeQuery()) {
                     if (row.next()) {
                         UUID buyer = row.getObject(2, UUID.class);
-                        // Show the trade only in the chat between its seller and its buyer.
                         if (buyer.equals(me) || buyer.equals(other)) {
                             trade = new HashMap<>();
                             trade.put("status", row.getString(1));
@@ -106,7 +94,7 @@ final class JdbcReviews {
                             int rating = row.getInt(5);
                             if (!row.wasNull()) trade.put("review", Map.of("rating", rating, "content", row.getString(6)));
                             String paidBy = row.getString(7);
-                            trade.put("paidBy", paidBy); // Payment method, or null if not paid here.
+                            trade.put("paidBy", paidBy);
                             boolean active = "MATCHED".equals(row.getString(1)) || "IN_PROGRESS".equals(row.getString(1));
                             trade.put("needsPayment", "AUCTION".equals(saleType) && paidBy == null && active);
                             trade.put("canShip", paidBy != null && active);
@@ -118,7 +106,7 @@ final class JdbcReviews {
                     }
                 }
             }
-            if (shippingFor != 0) { // Only this trade's buyer and seller get here, and only until 거래 완료.
+            if (shippingFor != 0) {
                 JdbcShipping.Address address = JdbcShipping.find(connection, shippingFor);
                 trade.put("shipping", address == null ? null : address.toMap());
             }
@@ -135,7 +123,6 @@ final class JdbcReviews {
         }
     }
 
-    /** 판매 확정: the seller of a fixed-price product sells it to the person in this inquiry chat. */
     Map<String, Object> sellTo(String userText, long roomId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
@@ -183,7 +170,7 @@ final class JdbcReviews {
                 Map<String, Object> listChanged = new HashMap<>();
                 listChanged.put("type", "PRODUCT_UPDATED");
                 listChanged.put("productId", productId);
-                events.accept(listChanged); // The product leaves everyone's list.
+                events.accept(listChanged);
                 JdbcNotifications.aboutProduct(buyer, "SOLD_TO_YOU", productId,
                         "{title} 판매자가 거래를 확정했어요. 물건을 받으면 채팅방에서 거래 완료를 눌러 주세요.", "#/chat/server-room-" + roomId);
                 Map<String, Object> result = reply("TRADE_SOLD", requestId);
@@ -198,8 +185,6 @@ final class JdbcReviews {
         }
     }
 
-    /** 거래 완료 (구매 확정): only the buyer, only once. An auction must be paid first, and
-     *  a trade paid here needs its shipping address. 판매 확정 may be paid and handed over in person. */
     Map<String, Object> complete(String userText, long productId, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
@@ -218,7 +203,6 @@ final class JdbcReviews {
                         seller = row.getObject(2, UUID.class);
                     }
                 }
-                // Read after the lock, so a payment that just finished counts.
                 try (PreparedStatement unpaid = connection.prepareStatement(
                         "select 1 from public.products p where p.id = ? and p.sale_type = 'AUCTION' "
                         + "and not exists(select 1 from public.payments pay where pay.product_id = p.id)")) {
@@ -227,7 +211,6 @@ final class JdbcReviews {
                         if (row.next()) { connection.rollback(); return reject(requestId, "Not paid"); }
                     }
                 }
-                // Saving the address locks the same row, so an address saved just before this counts too.
                 try (PreparedStatement noAddress = connection.prepareStatement(
                         "select 1 from public.payments pay where pay.product_id = ? and not exists("
                         + "select 1 from public.shipping_addresses a where a.transaction_id = pay.transaction_id)")) {
@@ -251,7 +234,6 @@ final class JdbcReviews {
         }
     }
 
-    /** Marks the trade completed. Nobody may see the address after 거래 완료, so it is deleted in the same transaction. */
     private static void finish(Connection connection, long productId) throws SQLException {
         try (PreparedStatement done = connection.prepareStatement(
                 "update public.transactions set status = 'COMPLETED', completed_at = now(), updated_at = now() where product_id = ?")) {
@@ -264,13 +246,6 @@ final class JdbcReviews {
         }
     }
 
-    /**
-     * 자동 거래 완료. A buyer who paid here and saved an address but never pressed 거래 완료 would
-     * keep the trade open forever, so a timer (every minute) completes it AUTO_COMPLETE_MINUTES after
-     * payment. A trade without an address is left alone: the seller had nowhere to send it.
-     * Both team members' servers run this timer; SKIP LOCKED plus the status check make each trade
-     * complete once. Runs on the scheduler thread, so it must never throw.
-     */
     void completeOverdue() {
         try (Connection connection = Db.connect()) {
             List<Long> due = new ArrayList<>();
@@ -305,7 +280,7 @@ final class JdbcReviews {
                     + "for update skip locked")) {
                 lock.setLong(1, productId); lock.setInt(2, (int) Math.min(AUTO_COMPLETE_MINUTES, Integer.MAX_VALUE));
                 try (ResultSet row = lock.executeQuery()) {
-                    if (!row.next()) { connection.rollback(); return; } // Done by the buyer or by the other server.
+                    if (!row.next()) { connection.rollback(); return; }
                     transactionId = row.getLong(1); seller = row.getObject(2, UUID.class); buyer = row.getObject(3, UUID.class);
                 }
             }
@@ -336,7 +311,6 @@ final class JdbcReviews {
         }
     }
 
-    /** One review per finished trade, by its buyer. The unique transaction_id stops a second one. */
     Map<String, Object> review(String userText, long productId, int rating, String content, String requestId) {
         UUID me = user(userText);
         if (me == null) return reject(requestId, "Invalid user");
@@ -372,7 +346,6 @@ final class JdbcReviews {
         }
     }
 
-    /** Average stars and review count for several sellers (product list and detail). */
     Map<String, Object> ratings(List<String> sellerTexts, String requestId) {
         List<UUID> sellers = new ArrayList<>();
         for (String text : sellerTexts) { UUID seller = user(text); if (seller != null && sellers.size() < 200) sellers.add(seller); }
@@ -395,7 +368,6 @@ final class JdbcReviews {
         return result;
     }
 
-    /** The seller's newest reviews (buyer nicknames masked like in bid history). */
     Map<String, Object> reviewsOf(String sellerText, String requestId) {
         UUID seller = user(sellerText);
         if (seller == null) return reject(requestId, "Invalid user");

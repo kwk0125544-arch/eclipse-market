@@ -12,7 +12,6 @@ import java.util.concurrent.*;
 public final class AuctionServerApplication {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Map<Long, Auction> AUCTIONS = new ConcurrentHashMap<>();
-    /** Shares events with the other team member's server through the database (see EventBus). */
     private static final EventBus BUS = new EventBus(AuctionServerApplication::deliverLocally);
     private static final JdbcBidding PERSISTENT_BIDDING = new JdbcBidding(AuctionServerApplication::publish);
     private static final JdbcChat PERSISTENT_CHAT = new JdbcChat(AuctionServerApplication::publish);
@@ -25,12 +24,10 @@ public final class AuctionServerApplication {
     private static final JdbcProducts PRODUCTS = new JdbcProducts(AuctionServerApplication::publish);
     private static final JdbcReviews REVIEWS = new JdbcReviews(AuctionServerApplication::publish);
     private static final JdbcShipping SHIPPING = new JdbcShipping(AuctionServerApplication::publish);
-    /** Connections (the web server) that asked to receive pushed events such as AUCTION_CLOSED. */
     private static final Set<Link> SUBSCRIBERS = ConcurrentHashMap.newKeySet();
 
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(System.getenv().getOrDefault("AUCTION_SERVER_PORT", "9100"));
-        // Named threads, so logs show which connection or the timer did the work.
         java.util.concurrent.atomic.AtomicInteger connections = new java.util.concurrent.atomic.AtomicInteger();
         ExecutorService clients = Executors.newCachedThreadPool(task -> new Thread(task, "client-" + connections.incrementAndGet()));
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> new Thread(task, "auction-timer"));
@@ -57,13 +54,11 @@ public final class AuctionServerApplication {
         }
     }
 
-    /** Sends an event to every server's web server (through the database channel). */
     private static void publish(Map<String, Object> event) {
         DemoLog.event(event);
         BUS.publish(event);
     }
 
-    /** Sends an event to every web server subscribed to this Java server; a broken connection is dropped. */
     private static void deliverLocally(Map<String, Object> event) {
         for (Link link : SUBSCRIBERS) {
             try { link.send(event); }
@@ -71,7 +66,6 @@ public final class AuctionServerApplication {
         }
     }
 
-    /** One TCP connection. Replies (client thread) and pushed events (timer thread) share it, so writes are synchronized. */
     private static final class Link {
         private final BufferedWriter output;
         Link(BufferedWriter output) { this.output = output; }
@@ -192,11 +186,6 @@ public final class AuctionServerApplication {
         return Map.of("type", type, "requestId", requestId, "message", message);
     }
 
-    /**
-     * 경매를 보는 사람 수. Each web server reports how many people on it are looking at each auction
-     * (only auctions someone is watching). Java passes the report on through the event channel, so
-     * every web server can add up the numbers from both team members' servers.
-     */
     private static Object viewers(JsonNode command, String requestId) {
         String server = command.path("serverId").asText("");
         JsonNode counts = command.path("counts");

@@ -11,17 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * 시연용 통신 로그. Off unless DEMO_LOG=1: then every request from a web server, every reply and every
- * event this server sends out is printed with the thread that handled it (and, with DEMO_LOG_FILE,
- * written as one JSON line each). Only safe fields are shown: never account ids, phone numbers or addresses.
- */
 final class DemoLog {
     static final boolean ON = "1".equals(System.getenv("DEMO_LOG"));
     private static final String FILE = System.getenv().getOrDefault("DEMO_LOG_FILE", "");
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
-    /** Sent every few seconds or only to keep the connection: they would hide the interesting lines. */
     private static final Set<String> QUIET = Set.of("VIEWERS_REPORT", "VIEWERS_SHARED", "VIEWERS", "PING", "PONG");
     private static final List<String> SHOWN = List.of("productId", "auctionId", "roomId", "messageId", "amount",
             "currentPrice", "finalPrice", "extended", "status", "stage", "itemId", "rating", "method", "saleType",
@@ -29,7 +23,6 @@ final class DemoLog {
 
     private DemoLog() {}
 
-    /** A request that arrived from a web server. */
     static void request(JsonNode command) {
         if (!ON) return;
         String type = command.path("type").asText();
@@ -43,7 +36,6 @@ final class DemoLog {
         write("Node", "Java", "요청 " + type, fields);
     }
 
-    /** The reply sent back for one request, with how long it took. */
     static void reply(Object answer, long millis) {
         if (!ON || !(answer instanceof Map<?, ?> map)) return;
         String type = String.valueOf(map.get("type"));
@@ -53,7 +45,6 @@ final class DemoLog {
         write("Java", "Node", "응답 " + type, fields);
     }
 
-    /** An event this server publishes to every server (through the database channel). */
     static void event(Map<String, Object> event) {
         if (!ON) return;
         String type = String.valueOf(event.get("type"));
@@ -65,7 +56,7 @@ final class DemoLog {
         Map<String, Object> fields = new LinkedHashMap<>();
         for (String key : SHOWN) {
             Object value = map.get(key);
-            if (value instanceof Map<?, ?> nested) value = nested.get("content"); // CHAT_MESSAGE: show the text
+            if (value instanceof Map<?, ?> nested) value = nested.get("content");
             if (value == null || value instanceof Map || value instanceof List || String.valueOf(value).isEmpty()) continue;
             String text = String.valueOf(value);
             fields.put(key, text.length() > 28 ? text.substring(0, 28) + "…" : text);
@@ -83,7 +74,6 @@ final class DemoLog {
             out.write(JSON.writeValueAsString(Map.of("t", System.currentTimeMillis(), "src", "java", "from", from, "to", to,
                     "via", "TCP", "type", what, "detail", detail.toString(), "thread", thread)) + "\n");
         } catch (IOException ignored) {
-            // The log file is only for the demo; a request never fails over it.
         }
     }
 }

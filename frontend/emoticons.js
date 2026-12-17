@@ -1,5 +1,3 @@
-// Chat emoticons. A message stores only a short code such as [EMOTICON:win];
-// each browser draws the matching picture from this table.
 const EMOTICON_COLORS = { red: '#ec4146', ink: '#202126', white: '#fff', soft: '#fff1f1' };
 
 function emoticonLine(path, color = EMOTICON_COLORS.white, width = 3.2) {
@@ -50,7 +48,6 @@ const EMOTICONS = [
   { id: 'win', group: '경매', label: '낙찰!', eyes: 'happy', mouth: 'open' },
   { id: 'lose', group: '경매', label: '아깝다', eyes: 'sad', mouth: 'frown' },
   { id: 'again', group: '경매', label: '한 번 더', eyes: 'fierce', mouth: 'open' },
-  // Unlocked by clearing the mole event once (the Java server checks this before saving the message).
   { id: 'mole-hello', group: '두더지', label: '안녕~', face: 'hello' },
   { id: 'mole-like', group: '두더지', label: '좋아요!', face: 'like' },
   { id: 'mole-thanks', group: '두더지', label: '고마워요♡', face: 'thanks' },
@@ -60,10 +57,8 @@ const EMOTICONS = [
 ];
 
 const emoticonCode = emoticon => `[EMOTICON:${emoticon.id}]`;
-// Only an exact, known code becomes a picture; anything else stays plain text.
 const findEmoticon = text => EMOTICONS.find(emoticon => emoticonCode(emoticon) === text) || null;
 
-// The event's mole, with a face for each emoticon.
 function moleEmoticonArt(emoticon) {
   const ink = '#231711', fur = '#7a5238', muzzle = '#e9c6a3';
   const arc = (d, w = 3) => `<path d="${d}" fill="none" stroke="${ink}" stroke-width="${w}" stroke-linecap="round"/>`;
@@ -93,7 +88,6 @@ function emoticonArt(emoticon) {
   return `<svg class="emoticon-art" viewBox="0 0 100 118" role="img" aria-label="${emoticon.label}"><path d="M41.99 14.2A40 40 0 1 0 83.63 67.56A34.8 34.8 0 0 1 41.99 14.2Z" fill="${EMOTICON_COLORS.red}"/><g transform="translate(30 64) rotate(42)">${emoticonEyes[emoticon.eyes]}${emoticonMouths[emoticon.mouth]}</g><g transform="translate(69 34)">${emoticonProps[emoticon.id]}</g><text x="50" y="112" text-anchor="middle" font-size="12.5" font-weight="700" fill="${EMOTICON_COLORS.ink}">${emoticon.label}</text></svg>`;
 }
 
-// A code this version does not know yet (sent from a newer version) still reads as an emoticon.
 const isEmoticonCode = text => /^\[EMOTICON:[\w-]{1,40}\]$/.test(text);
 function emoticonPreview(text) {
   const emoticon = findEmoticon(text);
@@ -101,7 +95,6 @@ function emoticonPreview(text) {
 }
 
 function emoticonTray(open) {
-  // The mole group stays locked (🔒) until the account clears the mole event once.
   const unlocked = typeof moleEmoticonsUnlocked === 'function' && moleEmoticonsUnlocked();
   const groups = ['거래', '경매', '두더지'].map(group => {
     const locked = group === '두더지' && !unlocked;

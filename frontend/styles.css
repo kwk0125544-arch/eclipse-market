@@ -24,17 +24,14 @@ svg.emoticon-art{display:block;width:100%;height:auto;stroke:none;fill:none}
 dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p{padding:38px 24px 34px;text-align:center;font-size:16px;font-weight:700;color:var(--ink);line-height:1.5}.login-confirm-actions{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}.login-confirm-actions button{padding:17px 0;font-size:14px;font-weight:600;color:#8a8a90}.login-confirm-actions button+button{border-left:1px solid var(--line);color:var(--red);font-weight:700}.login-confirm-actions button:hover{background:#fafafa}
 .login-confirm-actions button:focus,.login-confirm-actions button:focus-visible{outline:none}
 
-/* Bid history: participant count next to the bid total */
 .bid-people{margin-left:8px;font-size:13px;font-weight:500;color:var(--muted,#8a8a8a)}
 
-/* 입찰 효과: the price pops and a bubble rises on every screen watching the auction */
 @keyframes bid-pop{0%{transform:scale(1)}30%{transform:scale(1.12);color:var(--red)}100%{transform:scale(1)}}
 .bid-flash{animation:bid-pop .7s ease-out;transform-origin:left center;display:inline-block}
 .detail-price.bid-flash{display:block}
 @keyframes bid-rise{0%{opacity:0;transform:translateY(8px)}15%{opacity:1;transform:translateY(0)}80%{opacity:1}100%{opacity:0;transform:translateY(-14px)}}
 .bid-burst{display:inline-block;margin:-10px 0 14px;padding:7px 12px;border-radius:16px;background:var(--red);color:#fff;font-size:12px;font-weight:700;animation:bid-rise 2.6s ease-out forwards}
 .bid-burst.mine{background:var(--ink)}
-/* 포인트 상점 */
 .points-hero{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:26px 30px;border-radius:14px;background:linear-gradient(135deg,#fff1f1,#fff8ed);margin-bottom:10px}
 .points-hero small{color:#8a6f62;font-size:12px}.points-hero strong{display:block;font-size:34px;font-weight:800;margin:4px 0 8px}.points-hero strong span{font-size:18px;margin-left:3px}.points-hero p{font-size:12px;color:#7b6a62}
 .title-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
@@ -45,12 +42,10 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .my-head .btn+.btn{margin-left:8px}
 @media (max-width:700px){.title-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.points-hero{flex-direction:column;align-items:flex-start}}
 
-/* Chat input row: the emoticon button, the text box and the send button share one height. */
 .chat-compose{align-items:stretch}
 .chat-compose .emoticon-toggle{width:45px;height:auto;min-height:45px;padding:0}
 .chat-compose input{min-height:45px}
 .chat-compose .btn{min-height:45px}
-/* HOT auctions (경매 강조 표시권) and ticket buttons */
 .card.hot .card-photo{box-shadow:0 0 0 3px #ff8a3d,0 8px 22px #ff8a3d40}
 .photo-tag.hot{background:#ff8a3d;color:#fff}
 .promote-row{display:flex;gap:8px;margin:-6px 0 6px}.promote-row .btn{flex:1;min-height:42px;font-size:12px}.promote-row small{font-weight:400;color:#999;margin-left:4px}
@@ -58,31 +53,24 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .mole-unlock{display:flex;align-items:center;gap:14px;padding:16px 20px;border:1px dashed #d9c4b4;border-radius:12px;margin:14px 0 0;background:#fffaf5}
 .mole-unlock span{font-size:30px}.mole-unlock b{font-size:14px}.mole-unlock p{font-size:12px;color:#8a6f62;margin-top:4px}
 .mole-unlock.open{border-style:solid;border-color:#f3b27a;background:#fff4e5}
-/* Locked mole emoticons */
 .emoticon-group.locked .emoticon-grid button{opacity:.45;filter:grayscale(.6)}
 .emoticon-group p small{font-size:10px;color:#999;font-weight:400;margin-left:6px}
 
-/* The emoticon tray floats above the input row instead of pushing the messages out of view. */
 .chat-content{position:relative}
 .emoticon-tray{position:absolute;left:14px;right:14px;bottom:82px;z-index:5;max-height:min(260px,calc(100% - 140px));overflow-y:auto;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0000002a;background:#fff;padding:10px 14px 12px}
-/* While the tray is open, the newest messages scroll up to sit just above it. */
 .chat-content:has(.emoticon-tray:not([hidden])) .messages{padding-bottom:280px}
 
-/* 거래 완료 bar in a chat room */
 .trade-bar:empty{display:none}
 .trade-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 24px;background:#fff8ed;border-bottom:1px solid var(--line);font-size:12px;color:#6f5a4f}
 .trade-bar .btn{min-height:36px;padding:6px 14px;font-size:12px}
 .stars{color:#f5a524;letter-spacing:1px}
-/* Review form */
 .star-picker{display:flex;gap:6px;margin:16px 0 12px}
 .star-picker button{font-size:30px;color:#ddd;line-height:1;padding:0}.star-picker button.on{color:#f5a524}
 .review-text{width:100%;min-height:90px;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:13px;resize:vertical}
-/* Seller reviews under a product */
 .seller-reviews{grid-column:1/-1}
 .review-list{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .review-list li{border:1px solid var(--line);border-radius:10px;padding:14px 16px}.review-list p{font-size:13px;margin:6px 0;color:#444}.review-list small{font-size:11px;color:#999}
 .seller-reviews h2 small{font-size:12px;color:#999;font-weight:400}
-/* 알림함 */
 .header-actions #alert-count{position:absolute;top:-8px;right:-10px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--red);color:#fff;font-size:10px;font-style:normal;display:grid;place-items:center}
 .header-actions #alert-count[hidden]{display:none}
 .alert-list{list-style:none;margin:0 0 60px;padding:0;border-top:1px solid var(--line)}
@@ -90,7 +78,6 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .alert-list li.unread a{background:#fff7f7}
 .alert-list li.read a{background:#f5f5f6}.alert-list li.read p{color:#85858c}.alert-list li.read .alert-icon{filter:grayscale(1);opacity:.6}
 .alert-icon{font-size:22px;line-height:1}.alert-list p{font-size:13px;line-height:1.6}.alert-list time{font-size:11px;color:#999}
-/* 결제창과 채팅방 거래 알림 */
 .checkout-product{display:flex;gap:14px;align-items:center;padding:14px;border:1px solid var(--line);border-radius:10px}
 .checkout-product img{width:60px;height:60px;border-radius:8px;object-fit:cover}.checkout-product div{min-width:0}
 .checkout-product p{font-size:14px;font-weight:600;color:var(--ink);margin:0 0 4px;overflow-wrap:anywhere}.checkout-product small{font-size:11px;color:#999}
@@ -105,29 +92,23 @@ dialog.compact{width:320px}dialog.compact .modal-body{padding:0}.login-confirm p
 .checkout-pay{width:100%;margin-top:18px}
 .system-message{white-space:pre-line}
 .paid-mark{color:var(--red);margin-right:4px}
-/* 배송지 */
 .trade-buttons{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;flex-shrink:0}.trade-buttons .btn:not(.primary){border-color:#a9a39c}.trade-buttons .btn:disabled:not(.primary){background:#e9e9eb;border-color:#bdbdc3;color:#9a9aa1;opacity:1}
 .shipping-form{margin-top:20px}.shipping-form .field{margin-bottom:14px}.shipping-form .field input{width:100%}
 .shipping-info{display:grid;grid-template-columns:70px 1fr;gap:14px;margin:20px 0 0;font-size:13px}
 .shipping-info dt{color:#93939a}.shipping-info dd{margin:0;color:var(--ink);line-height:1.6;overflow-wrap:anywhere}
 @media(max-width:760px){.trade-bar:has(.trade-buttons){flex-wrap:wrap}.trade-bar:has(.trade-buttons) p,.trade-buttons{width:100%}}
-/* 우편번호 검색 */
 .postcode-row{display:flex;gap:8px;align-items:flex-end;margin-bottom:14px}.shipping-form .postcode-row .field{flex:1;margin-bottom:0}
 .postcode-row .btn{flex-shrink:0;align-self:stretch;margin-top:26px;min-height:0;padding:0 16px;font-size:12px}
 .postcode-box{height:420px;margin-bottom:14px;border:1px solid var(--line);border-radius:8px;overflow:hidden}.postcode-box[hidden]{display:none}
-/* No red box on a popup's X button; choosing it with the Tab key shows a grey background instead. */
 dialog:focus,.modal-heading button:focus,.modal-heading button:focus-visible{outline:none}
 .modal-heading button:focus-visible{background:#efeff1;border-radius:6px}
-/* Icons sit exactly level with their labels: without this, the line height under an icon pushes it up. */
 [data-icon]{display:flex}
 .empty .btn svg{width:18px;height:18px;margin:0;color:inherit}
 .live-dot[hidden]{display:none}
 .chat-item{align-items:center}
 .unread-count{flex-shrink:0;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
-/* Every menu item keeps the same 3px underline space, so all their text sits on one line. */
 .navigation>button{height:100%;border-bottom:3px solid transparent;font-size:inherit;font-weight:600;flex-shrink:0}
 .navigation>.nav-divider{margin-bottom:3px}
-/* Korean letters sit slightly below the middle of their line; 1px puts the icon level with what you see. */
 @media(min-width:1101px){.header-actions [data-icon]{position:relative;top:1px}}
 @media(min-width:761px){.category-toggle [data-icon]{position:relative;top:1px}}
 @media(max-width:760px){.navigation>.category-toggle{font-size:0}}

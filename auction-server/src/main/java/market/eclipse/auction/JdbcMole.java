@@ -9,20 +9,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/**
- * Checks the mole event stage by stage, so a clear cannot be claimed without playing.
- *
- * The browser draws the game, but every stage start and stage clear is reported here.
- * Moles appear at fixed intervals, so each stage has a shortest possible time:
- * (moles needed - 1) x interval. A clear that arrives sooner is refused. Only a run that
- * clears all five stages in order gets the reward, once per account per day: the first clear
- * ever unlocks the mole emoticons, every clear after that pays points.
- */
 final class JdbcMole {
-    /** Same numbers as STAGE_CONFIG in frontend/mole-game.js: moles to catch and ms between moles. */
     private static final int[] TARGET = { 10, 12, 15, 18, 20 };
     private static final int[] INTERVAL_MS = { 1000, 850, 700, 550, 450 };
-    /** 10% slack for network delay. Total for five stages: about 42 seconds. */
     private static final double SLACK = 0.9;
     static final long REWARD = 300;
     private static final String TODAY = "(now() at time zone 'Asia/Seoul')::date";
@@ -54,7 +43,6 @@ final class JdbcMole {
         try { return UUID.fromString(text); } catch (IllegalArgumentException | NullPointerException invalid) { return null; }
     }
 
-    /** Stage 1 starts. The day's entry (mole_event_entries) must already be recorded by the web server. */
     Map<String, Object> start(String userText, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
@@ -76,7 +64,6 @@ final class JdbcMole {
         }
     }
 
-    /** Stages 2-5 start only after the stage before was accepted. */
     Map<String, Object> stageStart(String userText, int stage, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
@@ -93,7 +80,6 @@ final class JdbcMole {
         }
     }
 
-    /** Accepts a stage clear if it took at least the shortest possible time; the fifth one pays the reward. */
     Map<String, Object> stageClear(String userText, int stage, String requestId) {
         UUID user = user(userText);
         if (user == null) return reject(requestId, "Invalid user");
@@ -139,7 +125,6 @@ final class JdbcMole {
                     done.setObject(1, user);
                     try (ResultSet row = done.executeQuery()) { row.next(); day = row.getString(1); }
                 }
-                // First clear ever: the mole emoticons, free. Every clear after that: points.
                 boolean unlocked = JdbcPoints.unlock(connection, user, JdbcPoints.MOLE_EMOTICONS);
                 boolean paid = !unlocked && JdbcPoints.grant(connection, user, REWARD, "MOLE_CLEAR", day);
                 String nickname = null;
@@ -154,7 +139,6 @@ final class JdbcMole {
                 }
                 connection.commit();
 
-                // Everyone online sees the clear; the nickname is masked like in bid history.
                 Map<String, Object> event = new HashMap<>();
                 event.put("type", "MOLE_CLEARED");
                 event.put("player", JdbcBidding.mask(nickname));

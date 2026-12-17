@@ -1,5 +1,3 @@
--- 안 읽은 채팅: how far each person has read in each chat room. Run once in the Supabase SQL Editor (after chat_notices.sql).
--- Messages that already exist count as read. Running this again does not mark newer messages as read.
 do $$
 begin
   if not exists (select 1 from information_schema.columns

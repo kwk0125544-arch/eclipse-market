@@ -1,5 +1,3 @@
--- Automatically create a public profile after Supabase Auth signup.
-
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql

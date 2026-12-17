@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Database row locking makes bids safe across Java threads and server restarts. */
 final class JdbcBidding {
     private final java.util.function.Consumer<Map<String, Object>> events;
 
@@ -42,11 +41,9 @@ final class JdbcBidding {
                     for (String key : List.of("auctionId", "currentPrice", "version", "endsAt", "extended",
                             "bidId", "bidder", "at"))
                         event.put(key, result.get(key));
-                    // Web servers use this to mark "나" for the bidder, then drop it before it reaches browsers.
                     event.put("bidderId", bidder.toString());
-                    events.accept(event); // Every server's browsers update the price.
+                    events.accept(event);
 
-                    // The person who was winning until now hears that someone bid higher.
                     Object previousLeader = result.remove("previousLeaderId");
                     Object title = result.remove("title");
                     if (previousLeader != null) {
@@ -89,7 +86,7 @@ final class JdbcBidding {
                 long minimum = version == 0 ? row.getLong("start_price")
                         : Math.addExact(current, Math.max(row.getLong("bid_increment"), minimumStep(current)));
                 long buyNow = row.getLong("buy_now_price");
-                boolean hasBuyNow = !row.wasNull(); // Without a buy-now price there is no upper limit.
+                boolean hasBuyNow = !row.wasNull();
                 if (amount < minimum || (hasBuyNow && amount >= buyNow)) {
                     Map<String, Object> rejected = reject(requestId, "Bid below minimum or at buy-now price");
                     rejected.put("minimum", minimum);
@@ -97,7 +94,6 @@ final class JdbcBidding {
                 }
                 String title = row.getString("title");
                 Instant end = row.getTimestamp("ends_at").toInstant();
-                // Read while the auction row is locked, so no other bid can slip in between.
                 UUID previousLeader = null;
                 try (PreparedStatement leader = connection.prepareStatement(
                         "select bidder_id from public.bids where auction_id=? order by amount desc, id desc limit 1")) {
@@ -137,7 +133,6 @@ final class JdbcBidding {
                 accepted.put("extended", extended); accepted.put("leaderId", bidder.toString());
                 accepted.put("bidId", bidId); accepted.put("bidder", mask(nickname));
                 accepted.put("at", bidAt.toString());
-                // Raising your own top bid does not count as being outbid.
                 if (previousLeader != null && !previousLeader.equals(bidder)) {
                     accepted.put("previousLeaderId", previousLeader.toString());
                     accepted.put("title", title);
@@ -147,11 +142,6 @@ final class JdbcBidding {
         }
     }
 
-    /**
-     * The smallest raise grows with the price, like real auctions: a 10억 car should not be
-     * outbid by 1,000원. The seller's own bid_increment still applies when it is larger.
-     * The same table is in frontend/app.js (bidStep) so the page shows the right minimum.
-     */
     static long minimumStep(long price) {
         if (price < 1_000_000) return 1_000;
         if (price < 10_000_000) return 10_000;
@@ -160,10 +150,6 @@ final class JdbcBidding {
         return 10_000_000;
     }
 
-    /**
-     * Bid history of one auction, highest first. Nicknames are masked here, on the server,
-     * so real names never reach the browser; "mine" marks the asking user's own bids.
-     */
     Map<String, Object> history(long auctionId, String userText, String requestId) {
         if (auctionId <= 0) return reject(requestId, "Invalid auction");
         UUID viewer = null;
@@ -208,7 +194,6 @@ final class JdbcBidding {
         }
     }
 
-    /** "울라라" -> "울*라", "맛집" -> "맛*", "a" -> "*". Counts characters, not bytes, so Korean works. */
     static String mask(String nickname) {
         if (nickname == null || nickname.isBlank()) return "익명";
         int[] letters = nickname.strip().codePoints().toArray();

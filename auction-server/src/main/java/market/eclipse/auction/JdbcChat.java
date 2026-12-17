@@ -3,7 +3,6 @@ package market.eclipse.auction;
 import java.sql.*;
 import java.util.*;
 
-/** Persists private conversations; the web server authenticates users before forwarding commands. */
 final class JdbcChat {
     private final java.util.function.Consumer<Map<String, Object>> events;
 
@@ -73,7 +72,7 @@ final class JdbcChat {
                 event.put("type", "CHAT_ROOM_CREATED");
                 event.put("roomId", roomId);
                 event.put("memberIds", List.of(seller.toString()));
-                events.accept(event); // The seller's chat list updates on whichever server they use.
+                events.accept(event);
                 Map<String, Object> result = reply("CHAT_ROOM_OPENED", requestId);
                 result.put("roomId", roomId);
                 result.put("sellerId", seller.toString());
@@ -85,7 +84,6 @@ final class JdbcChat {
         } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
     }
 
-    /** The buyer's inquiry room, created if needed. The caller holds pg_advisory_xact_lock(productId). */
     static long inquiryRoom(Connection connection, long productId, UUID seller, UUID buyer) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement(
                 "select r.id from public.chat_rooms r join public.chat_room_members m "
@@ -110,11 +108,6 @@ final class JdbcChat {
         return roomId;
     }
 
-    /**
-     * Saves one trade notice in the caller's transaction, worded for each person, and returns the two
-     * events to send after the commit. Each event goes to one person and holds only their own text.
-     * People can only send TEXT, so a notice cannot be faked.
-     */
     static List<Map<String, Object>> systemNotice(Connection connection, long roomId, UUID seller, UUID buyer,
                                                   String buyerText, String sellerText) throws SQLException {
         Map<String, Object> forBuyer;
@@ -177,7 +170,7 @@ final class JdbcChat {
                     Timestamp last = row.getTimestamp("last_time");
                     room.put("last_time", last == null ? null : last.toInstant().toString());
                     room.put("last_message_id", row.getLong("last_message_id"));
-                    room.put("unread", row.getLong("unread")); // Only the other person's messages count.
+                    room.put("unread", row.getLong("unread"));
                     rooms.add(room);
                 }
             }
@@ -196,7 +189,6 @@ final class JdbcChat {
             if (!isMember(connection, roomId, member)) return error(requestId, "Not a room member");
             List<Map<String, Object>> messages = new ArrayList<>();
             try (PreparedStatement query = connection.prepareStatement(
-                    // The newest 200, shown oldest first.
                     "select * from (select m.id,m.sender_id,case when p.seller_id=? then coalesce(m.seller_content,m.content) "
                     + "else m.content end as content,m.kind,m.created_at from public.messages m "
                     + "join public.chat_rooms r on r.id=m.room_id join public.products p on p.id=r.product_id "
@@ -213,7 +205,6 @@ final class JdbcChat {
         } catch (SQLException failure) { return error(requestId, "Chat database unavailable"); }
     }
 
-    /** Saves how far this person has read. It never moves back, or past the newest message of the room. */
     Map<String, Object> markRead(long roomId, String userText, long messageId, String requestId) {
         UUID member;
         try { member = userId(userText); }
@@ -235,7 +226,7 @@ final class JdbcChat {
         event.put("type", "CHAT_READ");
         event.put("roomId", roomId);
         event.put("messageId", readId);
-        event.put("memberIds", List.of(member.toString())); // Their other screens turn the dot off too.
+        event.put("memberIds", List.of(member.toString()));
         events.accept(event);
         Map<String, Object> result = reply("CHAT_READ_SAVED", requestId);
         result.put("messageId", readId);
@@ -275,7 +266,7 @@ final class JdbcChat {
                 event.put("type", "CHAT_MESSAGE");
                 event.put("message", saved);
                 event.put("memberIds", members);
-                events.accept(event); // Both people see it, even on different computers.
+                events.accept(event);
                 Map<String, Object> result = reply("CHAT_MESSAGE_SAVED", requestId);
                 result.put("message", saved);
                 result.put("memberIds", members);
@@ -299,7 +290,7 @@ final class JdbcChat {
         Map<String, Object> result = new HashMap<>();
         result.put("id", row.getLong("id"));
         try { result.put("room_id", row.getLong("room_id")); }
-        catch (SQLException ignored) { /* History already identifies its room. */ }
+        catch (SQLException ignored) { }
         result.put("sender_id", row.getString("sender_id"));
         result.put("content", row.getString("content"));
         result.put("kind", row.getString("kind"));

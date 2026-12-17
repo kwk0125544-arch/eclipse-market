@@ -15,14 +15,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/**
- * 알림함. Outbid, ending soon, won, sold, trade confirmed and new review messages are saved
- * so a person who was away still sees them later, and pushed live to whoever is online.
- *
- * Saving happens on one background thread: the bid, close or trade code that raises a
- * notification usually still holds a pooled connection, and waiting for a second one there
- * could stall every request when many arrive at once (see EventBus).
- */
 final class JdbcNotifications {
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "notifications");
@@ -41,14 +33,12 @@ final class JdbcNotifications {
         return NumberFormat.getNumberInstance(Locale.KOREA).format(amount) + "원";
     }
 
-    /** Saves a notification for one person and tells their open screens. Returns at once. */
     static void add(Object user, String kind, String message, String link) {
         if (user == null) return;
         String userId = user.toString();
         WRITER.submit(() -> save(userId, kind, message, link));
     }
 
-    /** Like add, but the message needs the product title, which is read on the background thread. */
     static void aboutProduct(Object user, String kind, long productId, String template, String link) {
         if (user == null) return;
         String userId = user.toString();
@@ -58,7 +48,7 @@ final class JdbcNotifications {
                  PreparedStatement query = connection.prepareStatement("select title from public.products where id = ?")) {
                 query.setLong(1, productId);
                 try (ResultSet row = query.executeQuery()) { if (row.next()) title = row.getString(1); }
-            } catch (SQLException ignored) { /* Saved with the generic word. */ }
+            } catch (SQLException ignored) { }
             save(userId, kind, template.replace("{title}", "\"" + title + "\""), link);
         });
     }
@@ -99,7 +89,6 @@ final class JdbcNotifications {
         return result;
     }
 
-    /** The newest 30 notifications and how many are unread. */
     static Map<String, Object> list(String userText, String requestId) {
         UUID user;
         try { user = UUID.fromString(userText); } catch (IllegalArgumentException | NullPointerException invalid) {
@@ -143,7 +132,6 @@ final class JdbcNotifications {
         }
     }
 
-    /** Marks every notification of this person as read. */
     static Map<String, Object> readAll(String userText, String requestId) {
         try (Connection connection = Db.connect();
              PreparedStatement update = connection.prepareStatement(

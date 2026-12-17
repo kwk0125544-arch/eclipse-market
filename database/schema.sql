@@ -1,6 +1,3 @@
--- Eclipse Market - Supabase PostgreSQL schema
--- Run this file once in Supabase Dashboard > SQL Editor.
-
 create extension if not exists pgcrypto;
 
 create or replace function public.set_updated_at()
@@ -158,7 +155,6 @@ alter table public.chat_room_members enable row level security;
 alter table public.messages enable row level security;
 alter table public.favorites enable row level security;
 
--- Grants decide which operations reach RLS; policies below decide which rows.
 revoke all on table public.profiles, public.products, public.auctions, public.bids,
   public.transactions, public.chat_rooms, public.chat_room_members, public.messages,
   public.favorites from anon, authenticated;
@@ -216,9 +212,6 @@ with check (user_id = (select auth.uid()));
 drop policy if exists "members delete favorites" on public.favorites;
 create policy "members delete favorites" on public.favorites for delete to authenticated
 using (user_id = (select auth.uid()));
-
--- Node/Java servers own bid acceptance, settlement and chat writes.
--- Never expose a Supabase secret/service-role key to browser code.
 
 create or replace function public.create_listing(
   p_sale_type text, p_title text, p_description text, p_category text,

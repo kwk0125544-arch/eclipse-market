@@ -33,7 +33,6 @@ const productImageUpload = multer({
 
 const app = express();
 app.use(express.json());
-// 시연용 통신 로그: each change the browser asks for (POST, PUT, DELETE) shows as one HTTP line.
 app.use('/api', (request, _response, next) => {
   if (demoLogOn && request.method !== 'GET') demoLog('브라우저', 'Node', 'HTTP', `${request.method} /api${request.path}`);
   next();
@@ -68,8 +67,6 @@ function readAccessToken(request) {
   return request.headers.cookie?.match(/(?:^|;\s*)eclipse_access=([\w.-]+)/)?.[1] || null;
 }
 
-// Asking Supabase "who owns this token?" takes a network round trip, so a
-// confirmed answer is reused for a short time (chat sends several requests).
 const verifiedUsers = new Map();
 const VERIFIED_USER_MS = 60_000;
 
@@ -112,13 +109,11 @@ app.post('/api/event/mole/start', async (request, response) => {
   const { data, error } = await createUserClient(readAccessToken(request)).rpc('mole_event_start');
   if (error) return response.status(503).json({ error: '이벤트 참여를 시작할 수 없어요.' });
   if (!data) return response.status(409).json({ error: '오늘은 이미 참여했어요. 내일 다시 도전해 주세요.' });
-  // The Java server starts the timer for stage 1 and checks every stage from here on.
   const run = await requestAuctionServer({ type: 'MOLE_START', requestId: randomUUID(), userId: user.id }).catch(() => null);
   if (run?.type !== 'MOLE_STARTED') return response.status(503).json({ error: '이벤트 서버에 연결할 수 없어요.' });
   return response.json({ started: true });
 });
 
-// Each later stage starts, and every stage clear is checked, on the Java server.
 app.post('/api/event/mole/stage/:stage/:step', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -144,7 +139,6 @@ app.post('/api/event/mole/stage/:stage/:step', async (request, response) => {
     points: result.points ?? null, balance: result.balance ?? null });
 });
 
-// 포인트: balance, tickets held, whether the mole emoticons are unlocked, the shop and history.
 app.get('/api/points', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -158,8 +152,6 @@ app.get('/api/points', async (request, response) => {
   }
 });
 
-// 상품 홍보권: buy a ticket with points, then use it on your own product. The Java server locks the
-// balance while buying and the product while using a ticket.
 app.post('/api/items/:itemId/buy', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -199,7 +191,6 @@ app.post('/api/items/:itemId/use', async (request, response) => {
   }
 });
 
-
 function receiveProductImage(request, response, next) {
   productImageUpload(request, response, error => {
     if (!error) return next();
@@ -231,7 +222,7 @@ function requestAuctionServer(command) {
     socket.setEncoding('utf8');
     socket.setTimeout(8000);
     const started = Date.now();
-    const shown = command.type !== 'VIEWERS_REPORT'; // sent every few seconds; the counts show as VIEWER_COUNT
+    const shown = command.type !== 'VIEWERS_REPORT';
     socket.on('connect', () => {
       if (shown) demoLog('Node', 'Java', 'TCP', command.type, summary(command));
       socket.write(JSON.stringify(command) + '\n');
@@ -263,7 +254,6 @@ function withImageUrl(product) {
   };
 }
 
-// Highest price for a listing, a buy-now price or a bid: 100억 원 (cars, watches...). Same in database/price_limits.sql.
 const MAX_PRICE = 10_000_000_000;
 
 app.get('/api/health', (_request, response) => {
@@ -294,12 +284,10 @@ app.get('/api/products', async (_request, response) => {
     return response.status(500).json({ error: error.message });
   }
 
-  // Finished auctions leave the public list; their sellers, winners and bidders get them from /api/me/products.
   const listed = data.filter(product => {
     const auction = Array.isArray(product.auctions) ? product.auctions[0] : product.auctions;
     return !auction || auction.status === 'OPEN';
   });
-  // Sellers' real star ratings (거래 후기) come from the Java server; the list still loads without them.
   const ratings = await requestAuctionServer({ type: 'SELLER_RATINGS', requestId: randomUUID(),
     sellerIds: [...new Set(listed.map(product => product.seller_id))] }).catch(() => null);
   return response.json({ products: listed.map(product =>
@@ -406,14 +394,11 @@ app.post('/api/products', receiveProductImage, async (request, response) => {
     console.error('Create listing failed:', error.code);
     return response.status(500).json({ error: '상품 등록에 실패했습니다.' });
   }
-  // 새 상품 알림: Java checks the listing and shares the news with every team member's server.
   requestAuctionServer({ type: 'PRODUCT_ANNOUNCE', requestId: randomUUID(), userId: authData.user.id, productId })
     .catch(error => console.warn('New listing not announced:', error.message));
   return response.status(201).json({ id: productId });
 });
 
-// 상품 수정과 내리기. The Java server locks the product (and its auction) and refuses any change to
-// an auction that already has a bid, so a seller cannot swap the item after people have bid.
 const productMessages = {
   'Has bids': '입찰이 들어온 경매는 수정하거나 내릴 수 없어요.',
   'Not your product': '내가 등록한 상품만 바꿀 수 있어요.',
@@ -475,7 +460,6 @@ app.delete('/api/products/:id', async (request, response) => {
   }
 });
 
-// 거래 완료와 후기, 알림함. The Java server checks who may do what (seller, buyer, once only).
 const tradeMessages = {
   'Not the buyer': '구매자만 할 수 있어요.',
   'Already completed': '이미 거래 완료된 거래예요.',
@@ -511,7 +495,7 @@ app.get('/api/chat/rooms/:id/trade', async (request, response) => {
   if (!user) return;
   const roomId = Number(request.params.id);
   if (!Number.isSafeInteger(roomId) || roomId <= 0) return response.sendStatus(400);
-  response.set('Cache-Control', 'no-store'); // It can hold the buyer's address.
+  response.set('Cache-Control', 'no-store');
   return tradeCommand(response, { type: 'TRADE_INFO', userId: user.id, roomId }, 'TRADE_INFO',
     ({ productId, roomType, isSeller, canSell, trade }) => ({ productId, roomType, isSeller, canSell, trade }));
 });
@@ -529,7 +513,6 @@ app.post('/api/trades/:productId/complete', async (request, response) => {
   if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
   return tradeCommand(response, { type: 'TRADE_COMPLETE', userId: user.id, productId }, 'TRADE_COMPLETED');
 });
-// 배송지: the Java server lets only the buyer of a paid, unfinished trade save it. Never log this body.
 app.put('/api/trades/:productId/shipping', async (request, response) => {
   const user = await signedInUser(request, response);
   if (!user) return;
@@ -600,12 +583,10 @@ app.post('/api/auctions/:id/bids', async (request, response) => {
     return response.status(result.message === 'Database connection is not configured' ? 503 : 409)
       .json({ error: message, minimum: result.minimum });
   }
-  // Java announces BID_ACCEPTED to every server (routeAuctionEvent sends it to the browsers).
   const { leaderId, ...bid } = result;
   return response.status(201).json({ bid: { ...bid, mine: true } });
 });
 
-// Bid history with masked nicknames; "mine" marks the signed-in user's own bids.
 app.get('/api/auctions/:id/bids', async (request, response) => {
   const id = Number(request.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) return response.sendStatus(400);
@@ -620,8 +601,6 @@ app.get('/api/auctions/:id/bids', async (request, response) => {
   }
 });
 
-// 즉시구매 of fixed-price and auction products (PURCHASE) and 낙찰 결제 (TRADE_PAY): a mock payment, so only the chosen method is sent, never card or account numbers.
-// The Java server saves the payment and its chat notice (and the sale, for PURCHASE) in one transaction.
 const paymentMethods = new Set(['CARD', 'TRANSFER', 'EASY_PAY']);
 async function payThroughJava(type, request, response) {
   const user = await signedInUser(request, response);
@@ -662,7 +641,6 @@ async function payThroughJava(type, request, response) {
 app.post('/api/products/:id/purchase', (request, response) => payThroughJava('PURCHASE', request, response));
 app.post('/api/trades/:id/pay', (request, response) => payThroughJava('TRADE_PAY', request, response));
 
-// Favorites (찜) are saved per account through the Java server, which can count everyone's.
 app.get('/api/favorites', async (request, response) => {
   const token = readAccessToken(request);
   const user = token && supabase ? await userFromToken(token).catch(() => null) : null;
@@ -691,7 +669,6 @@ app.post('/api/favorites/:productId', async (request, response) => {
   }
 });
 
-// 조회수: counted by the Java server, once per person per product every 24 hours.
 app.post('/api/products/:productId/view', async (request, response) => {
   const productId = Number(request.params.productId);
   if (!Number.isSafeInteger(productId) || productId <= 0) return response.sendStatus(400);
@@ -719,7 +696,6 @@ app.post('/api/chat/rooms', async (request, response) => {
     const result = await requestAuctionServer({ type: 'CHAT_OPEN', requestId: randomUUID(),
       productId, userId: user.id });
     if (result.type !== 'CHAT_ROOM_OPENED') return response.status(409).json({ error: result.message });
-    // Java announces CHAT_ROOM_CREATED to the seller on every server.
     return response.status(201).json({ roomId: result.roomId });
   } catch (error) {
     console.error('Open chat room:', error.message);
@@ -781,7 +757,6 @@ app.post('/api/chat/rooms/:id/messages', async (request, response) => {
       return response.status(403).json({ error: '두더지 이모티콘은 두더지 이벤트를 한 번 클리어하면 쓸 수 있어요.' });
     if (result.type !== 'CHAT_MESSAGE_SAVED') return response.status(result.message === 'Not a room member' ? 403 : 503)
       .json({ error: result.message });
-    // Java announces CHAT_MESSAGE to both members on every server (see routeAuctionEvent).
     return response.status(201).json({ message: result.message });
   } catch (error) {
     console.error('Send chat message:', error.message);
@@ -895,12 +870,9 @@ async function notifyChatMembers(memberIds, event) {
   }));
 }
 
-// 경매를 보는 사람 수. A browser on an auction page sends WATCH with the auction id and its visitor id
-// (one count per browser, even with two tabs). This server reports its own numbers to Java, which passes
-// them through the event channel; the numbers from the other team member's server arrive as VIEWERS events.
 const viewerServerId = randomUUID();
-const otherViewers = new Map(); // serverId -> { counts: { productId: n }, at }
-const shownViewers = new Map(); // productId -> count last sent to browsers
+const otherViewers = new Map();
+const shownViewers = new Map();
 const VIEWER_REPORT_MS = 10_000, VIEWER_STALE_MS = 25_000;
 
 function localViewers() {
@@ -940,15 +912,13 @@ function sendViewerCounts(onlyProductId = null) {
   }
 }
 
-// A change is reported within 0.3 s, and the numbers are repeated every 10 s so a lost report heals.
-// A change made while a report is on its way is sent right after it, not 10 s later.
 let viewerReportTimer = null, viewerReporting = false, viewersChanged = false;
 function sendViewerReport() {
   viewerReporting = true; viewersChanged = false;
   const counts = {};
   for (const [productId, viewers] of localViewers()) counts[productId] = viewers.size;
   requestAuctionServer({ type: 'VIEWERS_REPORT', requestId: randomUUID(), serverId: viewerServerId, counts })
-    .catch(() => { /* Java is down: this server's own numbers still show. */ })
+    .catch(() => { })
     .finally(() => {
       viewerReporting = false;
       viewerReportTimer = setTimeout(sendViewerReport, viewersChanged ? 300 : VIEWER_REPORT_MS);
@@ -961,7 +931,7 @@ function reportViewers() {
   viewerReportTimer = setTimeout(sendViewerReport, 300);
 }
 viewerReportTimer = setTimeout(sendViewerReport, VIEWER_REPORT_MS);
-setInterval(() => sendViewerCounts(), 5_000).unref(); // Drops numbers from a server that stopped reporting.
+setInterval(() => sendViewerCounts(), 5_000).unref();
 
 function watch(socket, productId, viewer) {
   const next = Number.isSafeInteger(productId) && productId > 0 ? productId : null;
@@ -977,12 +947,11 @@ let demoBrowsers = 0;
 webSockets.on('connection', (socket, request) => {
   clients.add(socket);
   if (demoLogOn) {
-    // 시연용 통신 로그: name the browser, and log every message this server pushes to it.
     socket.demoName = `브라우저#${++demoBrowsers}`;
     const send = socket.send.bind(socket);
     socket.send = (data, ...rest) => {
       try { const message = JSON.parse(data); demoLog('Node', socket.demoName, 'WebSocket', message.type, summary(message)); }
-      catch { /* Not JSON: nothing to show. */ }
+      catch { }
       return send(data, ...rest);
     };
   }
@@ -996,23 +965,19 @@ webSockets.on('connection', (socket, request) => {
         demoLog(socket.demoName || '브라우저', 'Node', 'WebSocket', 'WATCH', message.productId ? `productId=${message.productId}` : '(경매 화면에서 나감)');
         watch(socket, Number(message.productId), message.viewer);
       }
-    } catch { /* Ignore malformed messages. */ }
+    } catch { }
   });
   socket.on('close', () => {
     clients.delete(socket);
     if (socket.watching) { socket.watching = null; sendViewerCounts(); reportViewers(); }
   });
   socket.accessToken = readAccessToken(request);
-  // Start the lookup now, and retry on delivery if this first lookup is slow.
   void socketUserId(socket);
 });
 
-// Events the Java server pushes on its own (not replies to a request), routed to the right browsers.
-// They may come from either team member's server: Java shares them through the database channel.
 function routeAuctionEvent(event) {
   if (event.type !== 'VIEWERS') demoLog('Java', 'Node', 'TCP', `이벤트 ${event.type}`, summary(event));
   if (event.type === 'BID_ACCEPTED') {
-    // Everyone sees the new bid; only the bidder's own screens get mine=true. The account id stays here.
     const { bidderId, ...publicEvent } = event;
     void Promise.all([...clients].map(async client => {
       if (client.readyState !== WebSocket.OPEN) return;
@@ -1028,7 +993,6 @@ function routeAuctionEvent(event) {
     for (const client of clients) if (client.readyState === WebSocket.OPEN) client.send(message);
   }
   if (event.type === 'PRODUCT_CREATED') {
-    // Everyone's list gains the product; the seller's own screens are told it was theirs. The id stays here.
     const { sellerId, ...publicEvent } = event;
     void Promise.all([...clients].map(async client => {
       if (client.readyState !== WebSocket.OPEN) return;
@@ -1045,11 +1009,9 @@ function routeAuctionEvent(event) {
     }
   }
   if (event.type === 'CHAT_MESSAGE') {
-    // Retry the cookie-based account lookup at delivery time when the first
-    // WebSocket lookup was still in progress. Only room members receive it.
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_MESSAGE', message: event.message }));
   }
-  if (event.type === 'CHAT_READ') { // Only the reader's own screens.
+  if (event.type === 'CHAT_READ') {
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'CHAT_READ', roomId: event.roomId, messageId: event.messageId }));
   }
   if (event.type === 'CHAT_ROOM_CREATED') {
@@ -1062,7 +1024,6 @@ function routeAuctionEvent(event) {
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'TRADE_UPDATED', productId: event.productId }));
   }
   if (event.type === 'OUTBID') {
-    // Only the person who was winning hears it; who outbid them stays private.
     void notifyChatMembers(event.memberIds || [], JSON.stringify({ type: 'OUTBID',
       auctionId: event.auctionId, title: event.title, currentPrice: event.currentPrice }));
   }
@@ -1071,7 +1032,6 @@ function routeAuctionEvent(event) {
       auctionId: event.auctionId, title: event.title, endsAt: event.endsAt }));
   }
   if (event.type === 'AUCTION_CLOSED') {
-    // Everyone sees the auction end; only the winner is told it was them. User ids stay on the server.
     for (const client of clients) {
       if (client.readyState !== WebSocket.OPEN) continue;
       client.send(JSON.stringify({ type: 'AUCTION_CLOSED', auctionId: event.auctionId, status: event.status,
@@ -1090,7 +1050,6 @@ function routeAuctionEvent(event) {
   }
 }
 
-// One long-lived TCP connection subscribed to Java's pushed events; reconnects if Java restarts.
 function connectAuctionEvents() {
   let buffer = '';
   const auctionSocket = net.createConnection({ host: auctionHost, port: auctionPort });
