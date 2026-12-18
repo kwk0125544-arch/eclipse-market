@@ -69,7 +69,7 @@ final class JdbcAuctionCloser {
                     + "join public.products p on p.id=a.product_id where a.product_id=? for update of a")) {
                 lock.setLong(1, auctionId);
                 try (ResultSet row = lock.executeQuery()) {
-                    // | !"OPEN".equals(row.getString("status"))|이미 다른 서버가 마감했거나 아직 시간이 남았으면 아무것도 안 함
+                    // 이미 다른 서버가 마감했거나 아직 시간이 남았으면 아무것도 안 함
                     if (!row.next() || !"OPEN".equals(row.getString("status"))
                             || row.getTimestamp("ends_at").toInstant().isAfter(Instant.now())) {
                         connection.rollback();

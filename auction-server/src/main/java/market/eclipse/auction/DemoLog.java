@@ -42,7 +42,7 @@ final class DemoLog {
                 fields.put(key, value.asText());
             }
         }
-        // | command.has("phone")) {|개인 정보인 배송지는 로그에 남기지 않는다.
+        // 개인 정보인 배송지는 로그에 남기지 않는다.
         if (command.has("address") || command.has("phone")) {
             fields.put("배송지", "(가림)");
         }

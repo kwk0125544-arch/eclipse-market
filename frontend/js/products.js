@@ -467,7 +467,7 @@ function sellerRatingText(product) {
 function priceCaption(product) {
   if (product.status === 'sold') return '판매완료 금액';
   if (product.status !== 'open') return '마지막 입찰가';
-  if (product.type === 'auction') return '현재 최고 입찰가';
+  if (product.type === 'auction') return hasBids(product) ? '현재 최고 입찰가' : '시작가';
   return '판매 가격';
 }
 
