@@ -1,5 +1,9 @@
 node_modules/
 .env
+.env.*
+!.env.example
+eclipse-market-env.zip
+.gradle-local/
 .idea/
 .vscode/
 *.iml
